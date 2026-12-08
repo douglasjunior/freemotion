@@ -1,6 +1,22 @@
 {
   "name": "@free-motion/three",
   "version": "0.2.0",
+  "description": "Three.js (React Three Fiber) canvas for freemotion compositions",
+  "license": "MIT",
+  "author": {
+    "name": "Douglas Nassif Roma Junior",
+    "email": "nassifrroma@gmail.com",
+    "url": "https://github.com/douglasjunior"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/douglasjunior/freemotion.git",
+    "directory": "packages/three"
+  },
+  "homepage": "https://github.com/douglasjunior/freemotion/tree/main/packages/three",
+  "bugs": {
+    "url": "https://github.com/douglasjunior/freemotion/issues"
+  },
   "type": "module",
   "exports": {
     ".": {
