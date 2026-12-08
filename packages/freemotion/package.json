@@ -1,6 +1,6 @@
 {
   "name": "freemotion",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Make videos with React. Frame-driven animations, a live studio and an MP4 renderer, all MIT.",
   "keywords": [
     "react",

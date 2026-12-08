@@ -1,6 +1,6 @@
 {
   "name": "@free-motion/three",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Three.js (React Three Fiber) canvas for freemotion compositions",
   "license": "MIT",
   "author": {
@@ -39,7 +39,7 @@
   },
   "peerDependencies": {
     "@react-three/fiber": "^9.0.0",
-    "freemotion": "^0.2.3",
+    "freemotion": "^0.2.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "three": ">=0.160.0"
