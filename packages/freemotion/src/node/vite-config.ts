@@ -1,4 +1,6 @@
 import react from '@vitejs/plugin-react';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import {
   loadConfigFromFile,
   mergeConfig,
@@ -32,6 +34,23 @@ const page = (title: string, head: string, body: string) => `<!doctype html>
 </html>
 `;
 
+const resolveFrom = (root: string) => (name: string) => createRequire(join(root, 'package.json')).resolve(name);
+
+/**
+ * `@free-motion/three` is excluded from pre-bundling so it shares the runtime, which also hides
+ * its imports from the dependency scanner. Pre-bundle `three` and `@react-three/fiber` through it:
+ * otherwise their CommonJS dependencies (`use-sync-external-store` through `zustand`) reach the
+ * browser untransformed, and `three` would be bundled twice.
+ */
+export function threeOptimizeDeps(root: string, resolve: (name: string) => string = resolveFrom(root)): string[] {
+  try {
+    resolve('@free-motion/three');
+  } catch {
+    return [];
+  }
+  return ['@free-motion/three > three', '@free-motion/three > @react-three/fiber'];
+}
+
 /**
  * Wires a project into freemotion: `virtual:freemotion/entry` points at the project's entry file,
  * `freemotion` resolves to the same runtime the studio uses (one React context, one render-hold
@@ -50,7 +69,7 @@ export function freemotionPlugin(entry: string): Plugin {
         },
         optimizeDeps: {
           entries: [entry],
-          include: ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom', 'react-dom/client'],
+          include: ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom', 'react-dom/client', ...threeOptimizeDeps(root)],
           exclude: ['freemotion', '@free-motion/three'],
         },
         server: {

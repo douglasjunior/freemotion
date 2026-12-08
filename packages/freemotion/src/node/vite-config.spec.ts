@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Plugin, PluginOption } from 'vite';
 
 import { RUNTIME_ENTRY } from './paths.js';
-import { createViteConfig, ENTRY_MODULE, freemotionPlugin, renderHtmlPlugin } from './vite-config.js';
+import { createViteConfig, ENTRY_MODULE, freemotionPlugin, renderHtmlPlugin, threeOptimizeDeps } from './vite-config.js';
 
 
 const names = (plugins: PluginOption[] | undefined): string[] =>
@@ -23,6 +23,17 @@ describe('freemotionPlugin', () => {
     const config = (plugin.config as (config: object) => { resolve: { alias: { find: RegExp; replacement: string }[]; dedupe: string[] } })({ root: '/project' });
     expect(config.resolve.alias[0]).toEqual({ find: /^freemotion$/, replacement: RUNTIME_ENTRY });
     expect(config.resolve.dedupe).toEqual(['react', 'react-dom', 'three', '@react-three/fiber', '@free-motion/three']);
+  });
+});
+
+describe('threeOptimizeDeps', () => {
+  it('pre-bundles three and React Three Fiber only when @free-motion/three is installed', () => {
+    const missing = () => {
+      throw new Error('Cannot find module');
+    };
+    expect(threeOptimizeDeps('/project', missing)).toEqual([]);
+    expect(threeOptimizeDeps('/project', name => `/project/node_modules/${name}/index.js`))
+      .toEqual(['@free-motion/three > three', '@free-motion/three > @react-three/fiber']);
   });
 });
 

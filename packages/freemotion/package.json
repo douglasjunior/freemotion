@@ -59,7 +59,7 @@
     "ts": "tsc --noEmit && tsc -p tsconfig.projects.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "pnpm run build && vitest run --config ./vitest.config.e2e.ts",
+    "test:e2e": "pnpm run build && pnpm --filter @free-motion/three run build && vitest run --config ./vitest.config.e2e.ts",
     "prepack": "pnpm run build && cp ../../README.md README.md",
     "postpack": "rm -f README.md"
   },
