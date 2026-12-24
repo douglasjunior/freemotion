@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { availableParallelism } from 'node:os';
 import { extname, join } from 'node:path';
 
 
@@ -89,6 +90,16 @@ export function formatFromPath(path: string): OutputFormat | null {
   return (OUTPUT_FORMATS as readonly string[]).includes(extension) ? (extension as OutputFormat) : null;
 }
 
+/**
+ * ffmpeg starts as many threads as the machine has cores, and each one holds frames in memory. These
+ * limits keep what it uses about the same on any machine.
+ */
+const threads = (max: number) => String(Math.min(max, availableParallelism()));
+export const DECODING_THREADS = threads(4);
+/** For the images of a decoded video, which take much less work than the video itself. */
+export const IMAGE_THREADS = threads(2);
+export const ENCODING_THREADS = threads(8);
+
 export type FfmpegArgsOptions = {
   readonly format: VideoFormat;
   readonly fps: number;
@@ -97,14 +108,10 @@ export type FfmpegArgsOptions = {
   readonly proresProfile?: ProResProfile;
   readonly imageFormat?: ImageFormat;
   readonly crf?: number;
-  /** GIF: play again from the start (default), or stop on the last frame. */
-  readonly loop?: boolean;
-  /** Overwrite existing output file (default: true). */
-  readonly overwrite?: boolean;
   readonly output: string;
 };
 
-/** ffmpeg arguments that read frames from stdin and encode them to `output`. */
+/** ffmpeg arguments that read frames from stdin and encode them to `output`. For a GIF they are stored as they come, for `encodeGif`. */
 export function ffmpegArgs({
   format,
   fps,
@@ -113,21 +120,16 @@ export function ffmpegArgs({
   proresProfile,
   imageFormat = 'png',
   crf,
-  loop = true,
-  overwrite = true,
   output,
 }: FfmpegArgsOptions): string[] {
-  const overwriteFlag = overwrite ? '-y' : '-n';
   const inputCodec = imageFormat === 'jpeg' ? 'mjpeg' : 'png';
-  const input = ['-hide_banner', '-loglevel', 'error', overwriteFlag, '-f', 'image2pipe', '-framerate', String(fps), '-c:v', inputCodec, '-i', '-'];
+  const input = [
+    '-hide_banner', '-loglevel', 'error', '-y',
+    '-f', 'image2pipe', '-framerate', String(fps), '-c:v', inputCodec, '-threads', DECODING_THREADS, '-i', '-',
+  ];
 
   if (format === 'gif') {
-    return [
-      ...input,
-      '-filter_complex', 'split[a][b];[a]palettegen=stats_mode=full[palette];[b][palette]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle',
-      '-loop', loop ? '0' : '-1',
-      output,
-    ];
+    return [...input, '-c:v', 'copy', output];
   }
 
   const resolvedCodec = codec ?? (format in DEFAULT_CODEC ? DEFAULT_CODEC[format as ContainerFormat] : 'h264');
@@ -148,7 +150,7 @@ export function ffmpegArgs({
       return [
         ...input,
         '-vf', vf,
-        '-c:v', 'libx264', '-crf', String(crf ?? DEFAULT_CRF.h264),
+        '-c:v', 'libx264', '-threads', ENCODING_THREADS, '-crf', String(crf ?? DEFAULT_CRF.h264),
         '-video_track_timescale', '90000', '-movflags', '+faststart',
         output,
       ];
@@ -156,7 +158,7 @@ export function ffmpegArgs({
       return [
         ...input,
         '-vf', vf,
-        '-c:v', 'libx265', '-tag:v', 'hvc1', '-crf', String(crf ?? DEFAULT_CRF.h265),
+        '-c:v', 'libx265', '-x265-params', `pools=${ENCODING_THREADS}`, '-tag:v', 'hvc1', '-crf', String(crf ?? DEFAULT_CRF.h265),
         '-video_track_timescale', '90000', '-movflags', '+faststart',
         output,
       ];
@@ -165,7 +167,7 @@ export function ffmpegArgs({
       return [
         ...input,
         '-vf', vf,
-        '-c:v', 'libvpx-vp9', '-crf', String(crf ?? DEFAULT_CRF.vp9), '-b:v', '0', '-row-mt', '1',
+        '-c:v', 'libvpx-vp9', '-threads', ENCODING_THREADS, '-crf', String(crf ?? DEFAULT_CRF.vp9), '-b:v', '0', '-row-mt', '1',
         ...vp9Extra,
         output,
       ];
@@ -174,7 +176,7 @@ export function ffmpegArgs({
       return [
         ...input,
         '-vf', vf,
-        '-c:v', 'prores_ks', '-profile:v', PRORES_PROFILE_NUMBERS[resolvedProResProfile],
+        '-c:v', 'prores_ks', '-threads', ENCODING_THREADS, '-profile:v', PRORES_PROFILE_NUMBERS[resolvedProResProfile],
         output,
       ];
   }

@@ -67,6 +67,54 @@ describe('produceInOrder', () => {
     expect(used).toEqual(['a', 'b', 'c']);
   });
 
+  it('leaves a worker out until it can work', async () => {
+    const used: string[] = [];
+    await produceInOrder({
+      frames: [0, 1, 2, 3],
+      workers: ['a', 'b'],
+      ahead: 2,
+      canWork: async worker => worker === 'a' || used.length >= 2,
+      produce: async (worker, frame) => {
+        used.push(worker);
+        return frame;
+      },
+      consume: () => undefined,
+    });
+    expect(used.slice(0, 2)).toEqual(['a', 'a']);
+    expect(used).toContain('b');
+  });
+
+  it('finishes with a worker that never can work', async () => {
+    const consumed: number[] = [];
+    await produceInOrder({
+      frames: [0, 1, 2],
+      workers: ['a', 'b'],
+      ahead: 2,
+      canWork: async worker => worker === 'a',
+      produce: async (_, frame) => frame,
+      consume: (item) => {
+        consumed.push(item);
+      },
+    });
+    expect(consumed).toEqual([0, 1, 2]);
+  });
+
+  it('rejects when asking a worker fails', async () => {
+    await expect(produceInOrder({
+      frames: [0, 1, 2],
+      workers: ['a', 'b'],
+      ahead: 2,
+      canWork: async (worker) => {
+        if (worker === 'a') {
+          throw new Error('out of memory');
+        }
+        return false;
+      },
+      produce: async (_, frame) => frame,
+      consume: () => undefined,
+    })).rejects.toThrow('out of memory');
+  });
+
   it('rejects when a frame fails', async () => {
     await expect(produceInOrder({
       frames: [0, 1, 2, 3],

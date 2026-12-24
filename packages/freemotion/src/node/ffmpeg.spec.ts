@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { hasFfmpeg } from '../../test/ffmpeg.js';
 
-import { assertFfmpeg, ffmpegArgs, formatFromPath, resolveFfmpeg, runFfmpeg } from './ffmpeg.js';
+import { assertFfmpeg, DECODING_THREADS, ENCODING_THREADS, ffmpegArgs, formatFromPath, resolveFfmpeg, runFfmpeg } from './ffmpeg.js';
 
 
 describe('formatFromPath', () => {
@@ -24,7 +24,10 @@ describe('ffmpegArgs', () => {
 
   it('reads PNG frames from stdin at the composition frame rate', () => {
     const args = ffmpegArgs({ format: 'mp4', fps: 24, output: 'o.mp4' });
-    expect(args.slice(0, 12)).toEqual(['-hide_banner', '-loglevel', 'error', '-y', '-f', 'image2pipe', '-framerate', '24', '-c:v', 'png', '-i', '-']);
+    expect(args.slice(0, 14)).toEqual([
+      '-hide_banner', '-loglevel', 'error', '-y',
+      '-f', 'image2pipe', '-framerate', '24', '-c:v', 'png', '-threads', DECODING_THREADS, '-i', '-',
+    ]);
     expect(args.at(-1)).toBe('o.mp4');
   });
 
@@ -43,10 +46,9 @@ describe('ffmpegArgs', () => {
     expect(after(args, '-crf')).toBe('28');
   });
 
-  it('builds a palette for gif', () => {
-    const args = ffmpegArgs({ format: 'gif', fps: 15, output: 'o.gif' });
-    expect(after(args, '-filter_complex')).toContain('palettegen');
-    expect(after(args, '-loop')).toBe('0');
+  it('stores the frames of a gif as they come', () => {
+    const args = ffmpegArgs({ format: 'gif', fps: 15, output: 'frames.nut' });
+    expect(args.slice(-3)).toEqual(['-c:v', 'copy', 'frames.nut']);
   });
 
   it('matches snapshot: h264 yuv420p', () => {
@@ -61,12 +63,16 @@ describe('ffmpegArgs', () => {
       '30',
       '-c:v',
       'png',
+      '-threads',
+      DECODING_THREADS,
       '-i',
       '-',
       '-vf',
       'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,setparams=range=tv:color_primaries=bt709:color_trc=iec61966-2-1:colorspace=bt709',
       '-c:v',
       'libx264',
+      '-threads',
+      ENCODING_THREADS,
       '-crf',
       '18',
       '-video_track_timescale',
@@ -77,7 +83,7 @@ describe('ffmpegArgs', () => {
     ]);
   });
 
-  it('matches snapshot: h265 com hvc1', () => {
+  it('matches snapshot: h265 with hvc1', () => {
     expect(ffmpegArgs({ format: 'mp4', fps: 30, codec: 'h265', output: 'o.mp4' })).toEqual([
       '-hide_banner',
       '-loglevel',
@@ -89,12 +95,16 @@ describe('ffmpegArgs', () => {
       '30',
       '-c:v',
       'png',
+      '-threads',
+      DECODING_THREADS,
       '-i',
       '-',
       '-vf',
       'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,setparams=range=tv:color_primaries=bt709:color_trc=iec61966-2-1:colorspace=bt709',
       '-c:v',
       'libx265',
+      '-x265-params',
+      `pools=${ENCODING_THREADS}`,
       '-tag:v',
       'hvc1',
       '-crf',
@@ -119,12 +129,16 @@ describe('ffmpegArgs', () => {
       '30',
       '-c:v',
       'png',
+      '-threads',
+      DECODING_THREADS,
       '-i',
       '-',
       '-vf',
       'scale=out_color_matrix=bt709:out_range=tv,format=yuva420p,setsar=1,setparams=range=tv:color_primaries=bt709:color_trc=iec61966-2-1:colorspace=bt709',
       '-c:v',
       'libvpx-vp9',
+      '-threads',
+      ENCODING_THREADS,
       '-crf',
       '32',
       '-b:v',
@@ -149,19 +163,23 @@ describe('ffmpegArgs', () => {
       '24',
       '-c:v',
       'png',
+      '-threads',
+      DECODING_THREADS,
       '-i',
       '-',
       '-vf',
       'scale=out_color_matrix=bt709:out_range=tv,format=yuva444p10le,setsar=1,setparams=range=tv:color_primaries=bt709:color_trc=iec61966-2-1:colorspace=bt709',
       '-c:v',
       'prores_ks',
+      '-threads',
+      ENCODING_THREADS,
       '-profile:v',
       '4',
       'o.mov',
     ]);
   });
 
-  it('matches snapshot: entrada mjpeg com conversão BT.601 para BT.709', () => {
+  it('matches snapshot: mjpeg input converted from BT.601 to BT.709', () => {
     expect(ffmpegArgs({ format: 'mp4', fps: 30, imageFormat: 'jpeg', output: 'o.mp4' })).toEqual([
       '-hide_banner',
       '-loglevel',
@@ -173,12 +191,16 @@ describe('ffmpegArgs', () => {
       '30',
       '-c:v',
       'mjpeg',
+      '-threads',
+      DECODING_THREADS,
       '-i',
       '-',
       '-vf',
       'scale=in_range=pc:in_color_matrix=bt601:out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,setparams=range=tv:color_primaries=bt709:color_trc=iec61966-2-1:colorspace=bt709',
       '-c:v',
       'libx264',
+      '-threads',
+      ENCODING_THREADS,
       '-crf',
       '18',
       '-video_track_timescale',
@@ -187,11 +209,6 @@ describe('ffmpegArgs', () => {
       '+faststart',
       'o.mp4',
     ]);
-  });
-
-  it('uses -n when overwrite is false', () => {
-    const args = ffmpegArgs({ format: 'mp4', fps: 30, overwrite: false, output: 'o.mp4' });
-    expect(args[3]).toBe('-n');
   });
 });
 

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { hasFfmpeg } from '../../../test/ffmpeg.js';
+import { MemoryMonitor } from '../memory.js';
 
 import { startVideoFrameServer, type VideoFrameServer } from './server.js';
 
@@ -40,7 +41,7 @@ describe('startVideoFrameServer', () => {
       copyFileSync(generated, join(publicDir, 'a..b.mp4'));
     }
 
-    server = await startVideoFrameServer({ publicDir });
+    server = await startVideoFrameServer({ publicDir, memory: new MemoryMonitor() });
   });
 
   afterAll(async () => {
@@ -115,7 +116,7 @@ describe('startVideoFrameServer', () => {
       return child;
     }) as unknown as typeof spawn;
 
-    const s = await startVideoFrameServer({ publicDir, spawn: trackingSpawn });
+    const s = await startVideoFrameServer({ publicDir, memory: new MemoryMonitor(), spawn: trackingSpawn });
     const res = await fetch(`${s.url}/__freemotion/video-frame?src=sample.mp4&time=0.1`);
     expect(res.status).toBe(200);
     expect(spawnedPid).toBeDefined();

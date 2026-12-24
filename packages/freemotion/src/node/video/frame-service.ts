@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
 
+import type { MemoryMonitor } from '../memory.js';
+
 import { FrameDecoder } from './frame-decoder.js';
 import { sourceFrameIndex } from './frame-math.js';
 import { ByteLruCache } from './lru-cache.js';
@@ -22,22 +24,50 @@ export type GetFrameOptions = {
 export type FrameServiceOptions = {
   readonly ffmpeg?: string;
   readonly cacheBytes?: number;
+  readonly memory: Pick<MemoryMonitor, 'getLevel'>;
   readonly spawn?: typeof spawn;
 };
 
+/** The frames of a video in one image format, which is what a decoder produces. */
+type FrameSource = {
+  readonly key: string;
+  readonly src: string;
+  readonly fps: number;
+  readonly format: 'jpeg' | 'png';
+  readonly isVp9Alpha: boolean;
+};
+
 const DEFAULT_CACHE_BYTES = 512 * 1024 * 1024; // 512 MB
+/**
+ * Every decoder is an ffmpeg process that holds several frames of its video, which adds up to hundreds of
+ * megabytes in 4K. A composition can show more videos than this at once: they take turns, a few frames each.
+ */
+const MAX_DECODERS = 4;
+/** How far a decoder reads forward to reach a frame. Beyond that, seeking with a new one is faster. */
+const MAX_JUMP_SECONDS = 2;
+
+const toResult = ({ format }: FrameSource, frameIndex: number, buffer: Buffer): FrameResult => ({
+  buffer,
+  contentType: `image/${format}`,
+  format,
+  frameIndex,
+});
 
 export class FrameService {
   private readonly ffmpeg: string;
   private readonly cache: ByteLruCache<FrameResult>;
   private readonly spawnFn: typeof spawn;
-  private readonly decoders = new Map<string, FrameDecoder[]>();
+  private readonly memory: Pick<MemoryMonitor, 'getLevel'>;
+  private decoders: { readonly sourceKey: string; readonly decoder: FrameDecoder }[] = [];
+  /** Requests waiting for a decoder to become idle. */
+  private waiting: (() => void)[] = [];
   private readonly inflight = new Map<string, Promise<FrameResult>>();
   private isClosed = false;
 
-  constructor(options: FrameServiceOptions = {}) {
+  constructor(options: FrameServiceOptions) {
     this.ffmpeg = options.ffmpeg ?? 'ffmpeg';
     this.cache = new ByteLruCache<FrameResult>(options.cacheBytes ?? DEFAULT_CACHE_BYTES);
+    this.memory = options.memory;
     this.spawnFn = options.spawn ?? spawn;
   }
 
@@ -61,136 +91,122 @@ export class FrameService {
     }
 
     const frameIndex = sourceFrameIndex(time, info.fps);
-    const usePng = Boolean(transparent && info.hasAlpha);
-    const contentType = usePng ? 'image/png' : 'image/jpeg';
-    const format = usePng ? 'png' : 'jpeg';
+    const format = transparent && info.hasAlpha ? 'png' : 'jpeg';
+    const source: FrameSource = {
+      key: `${src}:${format}`,
+      src,
+      fps: info.fps,
+      format,
+      isVp9Alpha: info.codec.includes('vp9') && info.hasAlpha,
+    };
 
-    const cacheKey = `${src}:${format}:${frameIndex}`;
-    const cached = this.cache.get(cacheKey);
-    if (cached) {
-      return cached;
-    }
-
+    const cacheKey = `${source.key}:${frameIndex}`;
     const pending = this.inflight.get(cacheKey);
     if (pending) {
       return pending;
     }
 
-    const fetchPromise = this.fetchFrame(src, frameIndex, info.fps, usePng, info.codec, info.hasAlpha, contentType, format);
-    this.inflight.set(cacheKey, fetchPromise);
+    const loading = this.loadFrame(source, frameIndex);
+    this.inflight.set(cacheKey, loading);
 
     try {
-      return await fetchPromise;
+      return await loading;
     } finally {
       this.inflight.delete(cacheKey);
     }
   }
 
-  private async fetchFrame(
-    src: string,
-    frameIndex: number,
-    fps: number,
-    usePng: boolean,
-    codec: string,
-    hasAlpha: boolean,
-    contentType: 'image/jpeg' | 'image/png',
-    format: 'jpeg' | 'png',
-  ): Promise<FrameResult> {
-    if (this.isClosed) {
-      throw new Error('freemotion: FrameService is closed.');
-    }
-
-    const sourceKey = `${src}:${format}`;
-    const allDecoders = this.decoders.get(sourceKey) ?? [];
-
-    // Filter out closed or exited decoders
-    const activeDecoders = allDecoders.filter(d => !d.closed && !d.exited);
-
-    const maxJumpFrames = Math.round(2 * fps); // ~2 seconds forward jump threshold
-
-    // Choose active decoder with position <= frameIndex and jump <= maxJumpFrames
-    const eligible = activeDecoders.filter(d => d.position <= frameIndex && (frameIndex - d.position) <= maxJumpFrames);
-
-    let decoder: FrameDecoder;
-    const firstEligible = eligible.sort((a, b) => b.position - a.position)[0];
-    if (firstEligible) {
-      // Pick the closest decoder to frameIndex (maximum position)
-      decoder = firstEligible;
-    } else {
+  private async loadFrame(source: FrameSource, frameIndex: number): Promise<FrameResult> {
+    for (;;) {
+      const maxDecoders = await this.maxDecoders();
       if (this.isClosed) {
         throw new Error('freemotion: FrameService is closed.');
       }
 
-      // Seek half a frame before target to guarantee the first frame pts matches target
-      const startTime = Math.max(0, (frameIndex - 0.5) / fps);
-      const isVp9Alpha = codec.includes('vp9') && hasAlpha;
-
-      let currentDecoders = [...activeDecoders];
-      if (currentDecoders.length >= 2) {
-        // Prefer closing an idle decoder (pendingCount === 0)
-        const idleDecoders = currentDecoders.filter(d => d.pendingCount === 0);
-        if (idleDecoders.length > 0) {
-          idleDecoders.sort((a, b) => a.lastUsedAt - b.lastUsedAt);
-          const toClose = idleDecoders[0]!;
-          currentDecoders = currentDecoders.filter(d => d !== toClose);
-          void toClose.close();
-        }
+      const cached = this.cache.get(`${source.key}:${frameIndex}`);
+      if (cached) {
+        return cached;
       }
 
-      decoder = new FrameDecoder({
-        ffmpeg: this.ffmpeg,
-        src,
-        fps,
-        startTime,
-        targetFrameIndex: frameIndex,
-        transparent: usePng,
-        isVp9Alpha,
-        spawn: this.spawnFn,
-        onFrame: (idx, buf) => {
-          const key = `${src}:${format}:${idx}`;
-          const res: FrameResult = {
-            buffer: buf,
-            contentType,
-            format,
-            frameIndex: idx,
-          };
-          this.cache.set(key, res, buf.byteLength);
-        },
-      });
+      const decoder = this.findDecoder(source, frameIndex) ?? this.startDecoder(source, frameIndex, maxDecoders);
+      if (decoder) {
+        const decoding = decoder.requestFrame(frameIndex);
+        this.closeIdleDecoders(maxDecoders);
+        return toResult(source, frameIndex, await decoding);
+      }
 
-      currentDecoders.push(decoder);
-      this.decoders.set(sourceKey, currentDecoders);
+      await new Promise<void>(resolve => this.waiting.push(resolve));
+    }
+  }
+
+  private async maxDecoders(): Promise<number> {
+    const level = await this.memory.getLevel();
+    return level === 'low' || level === 'critical' ? 1 : MAX_DECODERS;
+  }
+
+  /** The running decoder that reaches the frame soonest. */
+  private findDecoder({ key, fps }: FrameSource, frameIndex: number): FrameDecoder | undefined {
+    const maxJump = Math.round(MAX_JUMP_SECONDS * fps);
+    return this.runningDecoders()
+      .filter(({ sourceKey, decoder }) => sourceKey === key && decoder.position <= frameIndex && frameIndex - decoder.position <= maxJump)
+      .sort((a, b) => b.decoder.position - a.decoder.position)[0]?.decoder;
+  }
+
+  /** Starts a decoder at the frame, or returns null when the ones running are all busy and there is no room for another. */
+  private startDecoder(source: FrameSource, frameIndex: number, maxDecoders: number): FrameDecoder | null {
+    this.closeIdleDecoders(maxDecoders - 1);
+    if (this.runningDecoders().length >= maxDecoders) {
+      return null;
     }
 
-    const buffer = await decoder.requestFrame(frameIndex);
-    const result: FrameResult = {
-      buffer,
-      contentType,
-      format,
-      frameIndex,
-    };
+    const decoder = new FrameDecoder({
+      ffmpeg: this.ffmpeg,
+      src: source.src,
+      fps: source.fps,
+      // Seek half a frame before the target so that the first decoded frame is the target.
+      startTime: Math.max(0, (frameIndex - 0.5) / source.fps),
+      targetFrameIndex: frameIndex,
+      transparent: source.format === 'png',
+      isVp9Alpha: source.isVp9Alpha,
+      spawn: this.spawnFn,
+      onFrame: (index, buffer) => this.cache.set(`${source.key}:${index}`, toResult(source, index, buffer), buffer.byteLength),
+      onIdle: () => this.wakeWaiting(),
+    });
+    this.decoders.push({ sourceKey: source.key, decoder });
+    return decoder;
+  }
 
-    const cacheKey = `${src}:${format}:${frameIndex}`;
-    this.cache.set(cacheKey, result, buffer.byteLength);
-    return result;
+  private runningDecoders() {
+    this.decoders = this.decoders.filter(({ decoder }) => !decoder.closed && !decoder.exited);
+    return this.decoders;
+  }
+
+  /** Closes the idle decoders used least recently until `max` are left, or only busy ones. */
+  private closeIdleDecoders(max: number): void {
+    const running = this.runningDecoders();
+    running
+      .map(({ decoder }) => decoder)
+      .filter(decoder => decoder.idle)
+      .sort((a, b) => a.lastUsedAt - b.lastUsedAt)
+      .slice(0, Math.max(0, running.length - max))
+      .forEach(decoder => void decoder.close());
+  }
+
+  private wakeWaiting(): void {
+    this.waiting.splice(0).forEach(wake => wake());
   }
 
   async close(): Promise<void> {
     this.isClosed = true;
+    this.wakeWaiting();
 
     // Wait for in-flight requests to complete or abort
     if (this.inflight.size > 0) {
       await Promise.allSettled(Array.from(this.inflight.values()));
     }
 
-    const closePromises: Promise<void>[] = [];
-    for (const decodersList of this.decoders.values()) {
-      for (const decoder of decodersList) {
-        closePromises.push(decoder.close());
-      }
-    }
-    await Promise.all(closePromises);
-    this.decoders.clear();
+    await Promise.all(this.decoders.map(({ decoder }) => decoder.close()));
+    this.decoders = [];
     this.cache.clear();
     this.inflight.clear();
   }

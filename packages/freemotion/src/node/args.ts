@@ -89,7 +89,7 @@ Options
   --muted                     Mute all audio in the rendered video
   --silent-audio              Add a silent audio track when no audio is present (or when --muted)
   --overwrite                 Overwrite existing output files (default: true, use --no-overwrite to prevent)
-  --concurrency <n>           Browser tabs rendering in parallel (default: ${defaultConcurrency()})
+  --concurrency <n>           Most browser tabs rendering in parallel; fewer when memory runs low (default: ${defaultConcurrency()})
   --recycle-tabs <n>          Recreate each tab after n frames to bound memory (default: 1000; 0 disables)
   --timeout <ms>              Maximum wait time for delayRender holds in ms (default: 30000)
   --video-cache-mb <mb>       Memory limit for decoded video frames in MB (default: 512)
@@ -114,7 +114,7 @@ Options
 };
 
 export function defaultConcurrency(): number {
-  return Math.min(8, Math.max(1, availableParallelism() - 2));
+  return Math.round(Math.min(8, Math.max(1, availableParallelism() / 2)));
 }
 
 export type Command =

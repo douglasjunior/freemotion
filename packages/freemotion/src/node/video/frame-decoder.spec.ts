@@ -113,6 +113,17 @@ describe('FrameDecoder unit tests', () => {
     await decoder.close();
   });
 
+  it('limits the threads that read the video and the ones that write its images', async () => {
+    const fakeSpawn = vi.fn().mockImplementation(() => Object.assign(new EventEmitter(), { kill: vi.fn() }));
+    const decoder = new FrameDecoder({ src: 'test.mp4', fps: 30, spawn: fakeSpawn });
+
+    const args = fakeSpawn.mock.calls[0]![1] as string[];
+    const input = args.indexOf('-i');
+    expect(args.slice(0, input)).toContain('-threads');
+    expect(args.slice(input)).toContain('-threads');
+    await decoder.close();
+  });
+
   it('applies backpressure by pausing stdout when 8 frames ahead of request', async () => {
     let childStdout: EventEmitter;
     const pauseSpy = vi.fn();
@@ -147,6 +158,9 @@ describe('FrameDecoder unit tests', () => {
     // Now request frame 10 (not yet decoded): position is 8 < 10 + 8 = 18, should resume
     decoder.requestFrame(10).catch(() => undefined);
     expect(resumeSpy).toHaveBeenCalledTimes(1);
+
+    // Frame 3 went by: only a new decoder can go back to it.
+    await expect(decoder.requestFrame(3)).rejects.toThrow(/behind the decoder, which is at frame 8/);
 
     await decoder.close();
   });

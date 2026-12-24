@@ -1,5 +1,3 @@
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
@@ -8,11 +6,12 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Browser, CDPSession, Page } from 'playwright-core';
 import { build, mergeConfig, preview, type InlineConfig } from 'vite';
 
-import { RENDER_API_GLOBAL, type CompositionMeta } from '../shared/render-api.js';
+import { RENDER_API_GLOBAL, type AudioAsset, type CompositionMeta } from '../shared/render-api.js';
 
 import { AudioCollector, audioEncodeArgs, mixAudio, planAudio, probeAudioMedia, type AudioProbeInfo } from './audio/index.js';
 import { launchBrowser } from './browser.js';
 import { bundleCachePlugin, createStagingDir, isBundleCacheValid, publishBundle, resolveBundleCacheDir } from './bundle-cache.js';
+import { startEncoder } from './encoder.js';
 import {
   assertFfmpeg,
   DEFAULT_CODEC,
@@ -31,13 +30,16 @@ import {
   type ProResProfile,
   type VideoFormat,
 } from './ffmpeg.js';
+import { encodeGif } from './gif.js';
 import { type GlBackend } from './gl.js';
 import type { Logger } from './logger.js';
+import { MemoryMonitor } from './memory.js';
 import { produceInOrder } from './ordered-frames.js';
 import { RENDER_ENTRY } from './paths.js';
 import { createReporter, type Reporter } from './progress.js';
 import { resolveEntry } from './project.js';
 import { resolvePublicDir, servePublicDirPlugin } from './public-dir.js';
+import { TabPool } from './tab-pool.js';
 import { startVideoFrameServer, type VideoFrameServer } from './video/server.js';
 import { createViteConfig, renderHtmlPlugin } from './vite-config.js';
 
@@ -72,6 +74,7 @@ export type RenderOptions = {
   readonly loop?: boolean;
   /** Merged over each composition's `defaultProps`. */
   readonly props?: Record<string, unknown>;
+  /** The most browser tabs drawing frames at once. There are fewer while the machine is low on memory. */
   readonly concurrency: number;
   readonly crf?: number;
   /** Device pixel ratio: 2 renders twice the width and height. */
@@ -127,6 +130,7 @@ type Session = {
   readonly videoServerUrl: string;
   readonly reporter: Reporter;
   readonly publicDir: string;
+  readonly memory: MemoryMonitor;
 };
 
 async function moveFile(source: string, destination: string): Promise<void> {
@@ -199,14 +203,19 @@ async function openTab(
   return { page, errors, cdp, meta, scale: options.scale, imageFormat, jpegQuality };
 }
 
-async function capture({ page, cdp, errors, meta, scale, imageFormat, jpegQuality }: Tab, frame: number): Promise<Buffer> {
+function throwPageError({ errors }: Tab): void {
+  if (errors[0]) {
+    throw errors[0];
+  }
+}
+
+async function capture(tab: Tab, frame: number): Promise<Buffer> {
+  const { page, cdp, meta, scale, imageFormat, jpegQuality } = tab;
   await page.evaluate(
     ([name, value]) => window[name as typeof RENDER_API_GLOBAL]!.setFrame(value),
     [RENDER_API_GLOBAL, frame] as const,
   );
-  if (errors.length > 0) {
-    throw errors[0];
-  }
+  throwPageError(tab);
   // Straight from the DevTools protocol: `optimizeForSpeed` trades PNG compression (not quality) for
   // a capture several times faster than page.screenshot().
   const screenshotOptions = imageFormat === 'jpeg'
@@ -279,7 +288,6 @@ async function renderVideo(session: Session, job: RenderJob, format: VideoFormat
   }
   const jpegQuality = options.jpegQuality ?? 92;
 
-  const recycleAfter = options.recycleTabs ?? 1000;
   const tabOptions = { alpha: hasAlpha, imageFormat, jpegQuality };
   const first = await openTab(session, job.id, tabOptions);
   const { meta } = first;
@@ -291,190 +299,156 @@ async function renderVideo(session: Session, job: RenderJob, format: VideoFormat
     throw new Error(`"${meta.id}" renders at ${width}×${height}; ${format.toUpperCase()} needs an even width and height.`);
   }
 
-  const extra = Math.max(0, Math.min(options.concurrency, frames.length) - 1);
-  const tabs = [first, ...(await Promise.all(Array.from({ length: extra }, () => openTab(session, job.id, tabOptions))))];
-
-  type TabSlot = {
-    tab: Tab;
-    capturedCount: number;
-  };
-  const slots: TabSlot[] = tabs.map(tab => ({ tab, capturedCount: 0 }));
-
-  let jobTempDir: string | null = null;
-  if (format !== 'gif') {
-    jobTempDir = await mkdtemp(join(tmpdir(), `freemotion-${job.id}-`));
-  }
-  const videoOutput = jobTempDir ? join(jobTempDir, `video.${format}`) : job.output;
-
-  const ffmpeg = spawn(session.ffmpeg, ffmpegArgs({
-    format,
-    fps,
-    codec,
-    pixelFormat,
-    proresProfile,
-    imageFormat,
-    crf: options.crf,
-    loop: options.loop,
-    overwrite: format === 'gif' ? options.overwrite : true,
-    output: videoOutput,
-  }), {
-    stdio: ['pipe', 'inherit', 'inherit'],
-  });
-  const exited = once(ffmpeg, 'close');
-  let written = 0;
-  let rendered = 0;
   const collector = new AudioCollector();
+  const tabs = new TabPool<Tab>({
+    first,
+    size: Math.min(options.concurrency, frames.length),
+    memory: session.memory,
+    recycleAfter: options.recycleTabs ?? 1000,
+    open: () => openTab(session, job.id, tabOptions),
+    close: async (tab) => {
+      throwPageError(tab);
+      await collector.collect(tab.page);
+      throwPageError(tab);
+      await tab.page.close().catch(() => undefined);
+    },
+    onLowMemory: () => options.log.info('The machine is low on memory: rendering with fewer browser tabs.'),
+  });
 
+  const tempDir = await mkdtemp(join(tmpdir(), `freemotion-${job.id}-`));
   try {
+    const video = join(tempDir, format === 'gif' ? 'frames.nut' : `video.${format}`);
+    const encoder = startEncoder(session.ffmpeg, ffmpegArgs({ format, fps, codec, pixelFormat, proresProfile, imageFormat, crf: options.crf, output: video }));
+    let written = 0;
+    let rendered = 0;
+
     try {
       await produceInOrder({
         frames,
-        workers: slots,
-        ahead: slots.length * 4,
+        workers: tabs.slots,
+        ahead: tabs.slots.length * 2,
+        canWork: slot => tabs.canWork(slot),
         produce: async (slot, frame) => {
-          if (recycleAfter > 0 && slot.capturedCount >= recycleAfter) {
-            if (slot.tab.errors.length > 0) {
-              throw slot.tab.errors[0];
-            }
-            if (format !== 'gif') {
-              await collector.collect(slot.tab.page);
-            }
-            if (slot.tab.errors.length > 0) {
-              throw slot.tab.errors[0];
-            }
-            await slot.tab.page.close().catch(() => undefined);
-            slot.tab = await openTab(session, job.id, tabOptions);
-            slot.capturedCount = 0;
-          }
-
-          const png = await capture(slot.tab, frame);
-          slot.capturedCount++;
+          const image = await tabs.use(slot, tab => capture(tab, frame));
           rendered++;
           reporter.event({ phase: 'render', id: job.id, done: rendered, total: frames.length });
-          return png;
+          return image;
         },
-        consume: async (png) => {
+        consume: async (image) => {
           written++;
           reporter.event({ phase: 'encode', id: job.id, done: written, total: frames.length });
-          if (!ffmpeg.stdin.write(png)) {
-            await once(ffmpeg.stdin, 'drain');
-          }
+          await encoder.write(image);
         },
       });
-    } finally {
-      ffmpeg.stdin.end();
+      await encoder.finish();
+    } catch (error) {
+      await encoder.abort();
+      throw error;
     }
-    const [code] = await exited;
-
-    if (format !== 'gif') {
-      for (const slot of slots) {
-        if (slot.tab.errors.length > 0) {
-          throw slot.tab.errors[0];
-        }
-        await collector.collect(slot.tab.page);
-        if (slot.tab.errors.length > 0) {
-          throw slot.tab.errors[0];
-        }
-      }
-    }
-    await Promise.all(slots.map(slot => slot.tab.page.close().catch(() => undefined)));
-
-    if (code !== 0) {
-      throw new Error(`ffmpeg exited with code ${code} while encoding "${job.id}".`);
-    }
+    await tabs.closeAll();
 
     if (format === 'gif') {
-      return { id: job.id, output: job.output, format, frames: frames.length, seconds: (Date.now() - startedAt) / 1000 };
-    }
-
-    const isMuted = Boolean(options.muted);
-    const rawAssets = collector.getAssets();
-    const resolvedAssets = rawAssets.map(asset => ({
-      ...asset,
-      src: resolveAssetSrc(asset.src, session.publicDir),
-    }));
-
-    const probeCache = new Map<string, AudioProbeInfo | undefined>();
-    const probe = async (src: string) => {
-      let info = probeCache.get(src);
-      if (info === undefined && !probeCache.has(src)) {
-        info = await probeAudioMedia(src, session.ffmpeg);
-        probeCache.set(src, info);
-      }
-      return info;
-    };
-
-    let hasAudio = false;
-    if (!isMuted) {
-      for (const asset of resolvedAssets) {
-        if (asset.volumes.length === 0) continue;
-        const info = await probe(asset.src);
-        if (info?.hasAudio) {
-          hasAudio = true;
-          break;
-        }
-      }
-    }
-
-    const targetAudioCodec = options.audioCodec ?? DEFAULT_AUDIO_CODEC[format as ContainerFormat];
-    const audioArgs = audioEncodeArgs({ codec: targetAudioCodec });
-    const movFlags = format === 'mp4' ? ['-movflags', '+faststart'] : [];
-
-    await mkdir(dirname(job.output), { recursive: true });
-
-    if (isMuted || !hasAudio) {
-      if (options.silentAudio) {
-        reporter.event({ phase: 'mux', id: job.id });
-        await runFfmpeg(session.ffmpeg, [
-          '-i', videoOutput,
-          '-f', 'lavfi',
-          '-i', 'anullsrc=r=48000:cl=stereo',
-          '-c:v', 'copy',
-          ...audioArgs,
-          '-shortest',
-          ...movFlags,
-          job.output,
-        ], 'adding the audio track');
-      } else {
-        await moveFile(videoOutput, job.output);
-      }
+      options.log.progress(`${job.id} · encoding the GIF`);
+      await encodeGif({ ffmpeg: session.ffmpeg, frames: video, loop: options.loop ?? true, output: job.output });
     } else {
-      const step = options.everyNthFrame ?? 1;
-      const range = { from: frames[0]!, to: frames[0]! + frames.length * step };
-      const plan = await planAudio({
-        assets: resolvedAssets,
-        fps: meta.fps,
-        range,
-        step,
-        probe,
-        tempDir: jobTempDir!,
-      });
-
-      for (const warning of plan.warnings) {
-        options.log.info(warning);
-      }
-
-      reporter.event({ phase: 'audio', id: job.id });
-      const mixedAudioPath = await mixAudio(plan, { ffmpeg: session.ffmpeg });
-
-      reporter.event({ phase: 'mux', id: job.id });
-      await runFfmpeg(session.ffmpeg, [
-        '-i', videoOutput,
-        '-f', 'wav',
-        '-i', mixedAudioPath,
-        '-c:v', 'copy',
-        ...audioArgs,
-        ...movFlags,
-        job.output,
-      ], 'adding the audio track');
+      await addAudio(session, { ...job, format }, { video, assets: collector.getAssets(), frames, fps: meta.fps, tempDir });
     }
 
     return { id: job.id, output: job.output, format, frames: frames.length, seconds: (Date.now() - startedAt) / 1000 };
   } finally {
-    await Promise.all(slots.map(slot => slot.tab.page.close().catch(() => undefined)));
-    if (jobTempDir) {
-      await rm(jobTempDir, { recursive: true, force: true }).catch(() => undefined);
+    await Promise.all(tabs.openTabs.map(tab => tab.page.close().catch(() => undefined)));
+    await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/** Writes the output file: the encoded video with the audio of the composition, if it has any. */
+async function addAudio(session: Session, job: RenderJob & { readonly format: ContainerFormat }, { video, assets, frames, fps, tempDir }: {
+  readonly video: string;
+  readonly assets: readonly AudioAsset[];
+  readonly frames: readonly number[];
+  readonly fps: number;
+  readonly tempDir: string;
+}): Promise<void> {
+  const { options, reporter } = session;
+  const isMuted = Boolean(options.muted);
+  const resolvedAssets = assets.map(asset => ({
+    ...asset,
+    src: resolveAssetSrc(asset.src, session.publicDir),
+  }));
+
+  const probeCache = new Map<string, AudioProbeInfo | undefined>();
+  const probe = async (src: string) => {
+    let info = probeCache.get(src);
+    if (info === undefined && !probeCache.has(src)) {
+      info = await probeAudioMedia(src, session.ffmpeg);
+      probeCache.set(src, info);
     }
+    return info;
+  };
+
+  let hasAudio = false;
+  if (!isMuted) {
+    for (const asset of resolvedAssets) {
+      if (asset.volumes.length === 0) continue;
+      const info = await probe(asset.src);
+      if (info?.hasAudio) {
+        hasAudio = true;
+        break;
+      }
+    }
+  }
+
+  const targetAudioCodec = options.audioCodec ?? DEFAULT_AUDIO_CODEC[job.format];
+  const audioArgs = audioEncodeArgs({ codec: targetAudioCodec });
+  const movFlags = job.format === 'mp4' ? ['-movflags', '+faststart'] : [];
+
+  await mkdir(dirname(job.output), { recursive: true });
+
+  if (isMuted || !hasAudio) {
+    if (options.silentAudio) {
+      reporter.event({ phase: 'mux', id: job.id });
+      await runFfmpeg(session.ffmpeg, [
+        '-i', video,
+        '-f', 'lavfi',
+        '-i', 'anullsrc=r=48000:cl=stereo',
+        '-c:v', 'copy',
+        ...audioArgs,
+        '-shortest',
+        ...movFlags,
+        job.output,
+      ], 'adding the audio track');
+    } else {
+      await moveFile(video, job.output);
+    }
+  } else {
+    const step = options.everyNthFrame ?? 1;
+    const range = { from: frames[0]!, to: frames[0]! + frames.length * step };
+    const plan = await planAudio({
+      assets: resolvedAssets,
+      fps,
+      range,
+      step,
+      probe,
+      tempDir,
+    });
+
+    for (const warning of plan.warnings) {
+      options.log.info(warning);
+    }
+
+    reporter.event({ phase: 'audio', id: job.id });
+    const mixedAudioPath = await mixAudio(plan, { ffmpeg: session.ffmpeg });
+
+    reporter.event({ phase: 'mux', id: job.id });
+    await runFfmpeg(session.ffmpeg, [
+      '-i', video,
+      '-f', 'wav',
+      '-i', mixedAudioPath,
+      '-c:v', 'copy',
+      ...audioArgs,
+      ...movFlags,
+      job.output,
+    ], 'adding the audio track');
   }
 }
 
@@ -640,7 +614,8 @@ export async function render(options: RenderOptions): Promise<RenderResult[]> {
     const ffmpeg = resolveFfmpeg(root, options.ffmpeg);
     const resolvedPublicDir = publicDir || resolve(root, 'public');
     const cacheBytes = (options.videoCacheMb ?? 512) * 1024 * 1024;
-    videoServer = await startVideoFrameServer({ ffmpeg, publicDir: resolvedPublicDir, cacheBytes });
+    const memory = new MemoryMonitor();
+    videoServer = await startVideoFrameServer({ ffmpeg, publicDir: resolvedPublicDir, cacheBytes, memory });
 
     browser = await launchBrowser({
       executablePath: options.browserExecutable,
@@ -656,6 +631,7 @@ export async function render(options: RenderOptions): Promise<RenderResult[]> {
       videoServerUrl: videoServer.url,
       reporter,
       publicDir: resolvedPublicDir,
+      memory,
     };
     const probe = await browser.newPage();
     await probe.goto(session.baseUrl);
