@@ -2,20 +2,13 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EventEmitter } from 'node:stream';
+import { EventEmitter, PassThrough } from 'node:stream';
+
+import { hasFfmpeg } from '../../../test/ffmpeg.js';
 
 import { FrameService } from './frame-service.js';
 import * as probeModule from './probe.js';
 
-
-const hasFfmpeg = (() => {
-  try {
-    const res = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' });
-    return res.status === 0;
-  } catch {
-    return false;
-  }
-})();
 
 function toRgb24(buffer: Buffer): Buffer {
   const res = spawnSync('ffmpeg', [
@@ -35,14 +28,30 @@ function toRgb24(buffer: Buffer): Buffer {
   return res.stdout;
 }
 
-describe('FrameService unit logic', () => {
-  const JPEG_FRAME = Buffer.from([
-    0xFF, 0xD8, // SOI
-    0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
-    0xFF, 0xD9, // EOI
-  ]);
+const JPEG_FRAME = Buffer.from([0xFF, 0xD8, 0x00, 0xFF, 0xD9]);
 
-  it('dedupes two identical concurrent requests into a single decode', async () => {
+function jpegFrames(count: number): Buffer {
+  return Buffer.concat(Array.from({ length: count }, () => JPEG_FRAME));
+}
+
+/** Stands in for an ffmpeg process that decodes 10 frames, and 100 more once the reader catches up. */
+function fakeFfmpeg(): ChildProcess {
+  const child = Object.assign(new EventEmitter(), {
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    exitCode: null,
+    kill: (): boolean => child.emit('close', null),
+  });
+  child.stdout.write(jpegFrames(10));
+  child.stdout.write(jpegFrames(100));
+  return child as unknown as ChildProcess;
+}
+
+describe('FrameService', () => {
+  const spawnFfmpeg = vi.fn(fakeFfmpeg);
+  const newService = () => new FrameService({ spawn: spawnFfmpeg as unknown as typeof spawn });
+
+  beforeEach(() => {
     vi.spyOn(probeModule, 'probeMedia').mockResolvedValue({
       width: 64,
       height: 64,
@@ -54,56 +63,59 @@ describe('FrameService unit logic', () => {
       hasAlpha: false,
       hasAudio: false,
     });
+  });
 
-    let spawnCount = 0;
-    const fakeSpawn = vi.fn().mockImplementation(() => {
-      spawnCount++;
-      const child = new EventEmitter() as unknown as ChildProcess;
-      const stdout = new EventEmitter() as unknown as NonNullable<ChildProcess['stdout']>;
-      stdout.pause = vi.fn() as unknown as () => typeof stdout;
-      stdout.resume = vi.fn() as unknown as () => typeof stdout;
-      child.stdout = stdout;
-      child.stderr = new EventEmitter() as unknown as NonNullable<ChildProcess['stderr']>;
-      child.kill = vi.fn().mockImplementation(() => {
-        child.emit('close', 0);
-        return true;
-      }) as unknown as () => boolean;
+  afterEach(() => {
+    vi.restoreAllMocks();
+    spawnFfmpeg.mockClear();
+  });
 
-      setTimeout(() => {
-        stdout.emit('data', JPEG_FRAME);
-      }, 10);
-
-      return child;
-    });
-
-    const service = new FrameService({ spawn: fakeSpawn });
-
-    // Request same frame twice simultaneously
-    const [res1, res2] = await Promise.all([
+  it('decodes a frame once when it is requested twice at the same time', async () => {
+    const service = newService();
+    const [first, second] = await Promise.all([
       service.getFrame({ src: 'sample.mp4', time: 0 }),
       service.getFrame({ src: 'sample.mp4', time: 0 }),
     ]);
 
-    expect(res1.buffer).toEqual(JPEG_FRAME);
-    expect(res2.buffer).toEqual(JPEG_FRAME);
-    expect(spawnCount).toBe(1);
-
+    expect(first.buffer).toEqual(JPEG_FRAME);
+    expect(second.buffer).toEqual(JPEG_FRAME);
+    expect(spawnFfmpeg).toHaveBeenCalledTimes(1);
     await service.close();
-    vi.restoreAllMocks();
   });
 
-  it('rejects immediately if closed and prevents spawning new decoders', async () => {
-    let spawnCount = 0;
-    const fakeSpawn = vi.fn().mockImplementation(() => {
-      spawnCount++;
-      return new EventEmitter();
-    });
+  it('reads forward to a frame up to two seconds ahead of the decoder', async () => {
+    const service = newService();
+    await service.getFrame({ src: 'sample.mp4', time: 0 }); // the decoder stops at frame 10
+    await service.getFrame({ src: 'sample.mp4', time: 70 / 30 });
 
-    const service = new FrameService({ spawn: fakeSpawn });
+    expect(spawnFfmpeg).toHaveBeenCalledTimes(1);
+    await service.close();
+  });
+
+  it('starts another decoder for a frame further ahead', async () => {
+    const service = newService();
+    await service.getFrame({ src: 'sample.mp4', time: 0 }); // the decoder stops at frame 10
+    await service.getFrame({ src: 'sample.mp4', time: 71 / 30 });
+
+    expect(spawnFfmpeg).toHaveBeenCalledTimes(2);
+    await service.close();
+  });
+
+  it('starts another decoder for a frame before the first one', async () => {
+    const service = newService();
+    await service.getFrame({ src: 'sample.mp4', time: 20 / 30 });
+    await service.getFrame({ src: 'sample.mp4', time: 0 });
+
+    expect(spawnFfmpeg).toHaveBeenCalledTimes(2);
+    await service.close();
+  });
+
+  it('rejects requests once closed', async () => {
+    const service = newService();
     await service.close();
 
     await expect(service.getFrame({ src: 'sample.mp4', time: 0 })).rejects.toThrow(/closed/);
-    expect(spawnCount).toBe(0);
+    expect(spawnFfmpeg).not.toHaveBeenCalled();
   });
 });
 
@@ -117,8 +129,7 @@ describe.runIf(hasFfmpeg)('FrameService with real ffmpeg', () => {
     testVideoPath = join(tmpDir, 'test.mp4');
     testVideo60FpsPath = join(tmpDir, 'test60.mp4');
 
-    // Generate 10-second 30 fps video (300 frames total). Decoders read ahead by as many frames as fit
-    // in one chunk of the pipe (dozens, at this size), so tests that expect a seek jump much further.
+    // Generate 4-second 30 fps video (120 frames total)
     spawnSync('ffmpeg', [
       '-hide_banner',
       '-loglevel',
@@ -129,7 +140,7 @@ describe.runIf(hasFfmpeg)('FrameService with real ffmpeg', () => {
       '-i',
       'testsrc2=size=64x64:rate=30',
       '-t',
-      '10',
+      '4',
       testVideoPath,
     ]);
 
@@ -199,41 +210,10 @@ describe.runIf(hasFfmpeg)('FrameService with real ffmpeg', () => {
     expect(f15.frameIndex).toBe(15);
     expect(spawnCount).toBe(1);
 
-    // Frame 5 was read de passagem, should be in cache
+    // Frame 5 was read on the way to 15, should be in cache
     const f5 = await service.getFrame({ src: testVideoPath, time: 5 / 30 });
     expect(f5.frameIndex).toBe(5);
     expect(spawnCount).toBe(1);
-
-    // Large jump forward: Frame 270 (jump of 255 frames > 2s = 60 frames) -> should spawn new seek
-    const f270 = await service.getFrame({ src: testVideoPath, time: 270 / 30 });
-    expect(f270.frameIndex).toBe(270);
-    expect(spawnCount).toBe(2);
-
-    await service.close();
-  });
-
-  it('seeks when requesting backwards for a frame not in cache', async () => {
-    let spawnCount = 0;
-    const trackingSpawn = ((...args: [string, readonly string[], object]) => {
-      spawnCount++;
-      return spawn(args[0], args[1], args[2]);
-    }) as unknown as typeof spawn;
-
-    // Small cache so frame 0 will be evicted
-    const service = new FrameService({ spawn: trackingSpawn, cacheBytes: 100 });
-
-    // Request frame 20 (starts decoder 1 at position 20)
-    await service.getFrame({ src: testVideoPath, time: 20 / 30 });
-    expect(spawnCount).toBe(1);
-
-    // Request frame 270 (jump of 250 frames > 2s forces new decoder at 270)
-    await service.getFrame({ src: testVideoPath, time: 270 / 30 });
-    expect(spawnCount).toBe(2);
-
-    // Request frame 0 (backwards, not in cache, prior to all decoders) -> new seek!
-    const f0 = await service.getFrame({ src: testVideoPath, time: 0 });
-    expect(f0.frameIndex).toBe(0);
-    expect(spawnCount).toBe(3);
 
     await service.close();
   });
@@ -241,8 +221,7 @@ describe.runIf(hasFfmpeg)('FrameService with real ffmpeg', () => {
   it('matches single-frame ffmpeg extraction pixel-for-pixel on multiple frames', async () => {
     const service = new FrameService();
 
-    // Verify frames 2, 5, 7, 10
-    for (const frame of [2, 5, 7, 10]) {
+    for (const frame of [2, 5, 7, 10, 110]) {
       const time = frame / 30;
       const frameResult = await service.getFrame({ src: testVideoPath, time });
 

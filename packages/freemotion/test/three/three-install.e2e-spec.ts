@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 
-import { REPO, run } from './helpers.js';
+import { REPO, run } from '../helpers.js';
 
 
 // Inside the monorepo the packages are workspace links, which Vite never pre-bundles, so this

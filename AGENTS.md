@@ -45,7 +45,7 @@ packages/freemotion/
 │       ├── ffmpeg.ts         # Encoder arguments; finds ffmpeg (flag, env, project's ffmpeg-static, PATH)
 │       ├── browser.ts, studio.ts, init.ts, project.ts, paths.ts, logger.ts
 ├── templates/default/        # What `freemotion init` copies (`_gitignore` becomes `.gitignore`)
-├── test/                     # e2e suite (`*.e2e-spec.ts`) and its fixture project
+├── test/                     # e2e suite, in a folder per area (front-end, back-end, cli, three), and its fixtures
 ├── tsconfig.json             # Type checks src/ and test/ (NodeNext)
 ├── tsconfig.build.json       # Emits dist/ from src/
 └── tsconfig.projects.json    # Type checks templates/ and test/fixtures/ (bundler resolution)
@@ -70,10 +70,11 @@ packages/three/               # @free-motion/three (ThreeCanvas)
 - The repository uses pnpm workspaces (`pnpm-workspace.yaml`); keep the core and `packages/three` build and tests working together.
 - ESM everywhere; relative imports in `src/` use the `.js` extension (NodeNext). Templates and fixtures use bundler resolution and extensionless imports.
 - Style is enforced by ESLint with `@stylistic` (no Prettier). Run `pnpm lint:fix` before committing.
+- `spring()` and `measureSpring()` return the same values as Remotion's.
 - Public API changes go together with the README (API table, examples) and tests.
-- Unit tests live next to the code as `*.spec.ts(x)` and run in Node; React output is checked with `renderToStaticMarkup`. Anything that needs Chromium or ffmpeg belongs in `test/*.e2e-spec.ts`, which runs against `dist/`.
+- Unit tests live next to the code as `*.spec.ts(x)` and run in Node; React output is checked with `renderToStaticMarkup`. Specs that run ffmpeg directly use `hasFfmpeg` from `test/ffmpeg.ts`. Anything that needs Chromium or the CLI belongs in `test/<area>/*.e2e-spec.ts`, which runs against `dist/`.
 - Tests never wait for a fixed time (`sleep`, `waitForTimeout`, forced delays): wait for the condition with `waitFor`, `act`, `find*` or Playwright's locators.
-- CI runs only the test areas a pull request affects: `front-end`, `back-end`, `cli` and `three`. `.github/scripts/changed-areas.sh` maps paths to areas; a path it does not know runs everything.
+- Pull requests run only the tests they affect; pushes to `main` run all of them. `.github/scripts/select-tests.js` maps paths to e2e areas, and a path it does not list runs everything.
 - Error messages are written for the user of the CLI: say what is wrong and what to do.
 
 ## Commands

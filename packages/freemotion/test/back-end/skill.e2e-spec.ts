@@ -15,7 +15,7 @@ import {
   referenceFrame,
   run,
   SKILL_CLIPS_DIR,
-} from './helpers.js';
+} from '../helpers.js';
 
 
 const OUT = join(FIXTURE, 'out');

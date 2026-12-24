@@ -1,24 +1,15 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { hasFfmpeg } from '../../../test/ffmpeg.js';
 import type { AudioAsset } from '../../shared/render-api.js';
 
 import { planAudio, type AudioPlan } from './audio-plan.js';
 import { probeAudioMedia } from './probe.js';
 import { mixAudio } from './run-audio.js';
-
-
-const hasFfmpeg = (() => {
-  try {
-    const res = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' });
-    return res.status === 0;
-  } catch {
-    return false;
-  }
-})();
 
 
 function generateSine(path: string, durationSec = 2, freq = 1000): Promise<void> {

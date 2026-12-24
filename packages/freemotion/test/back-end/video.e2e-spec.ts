@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { centerPixel, expectColor, FIXTURE, hasEncoder, probe, psnr, referenceFrame, run } from './helpers.js';
+import { centerPixel, expectColor, FIXTURE, hasEncoder, probe, psnr, referenceFrame, run } from '../helpers.js';
 
 
 const OUT = join(FIXTURE, 'out');

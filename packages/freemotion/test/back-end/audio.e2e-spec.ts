@@ -10,7 +10,7 @@ import {
   probeAudioStreams,
   readPcmMono,
   run,
-} from './helpers.js';
+} from '../helpers.js';
 
 
 const OUT = join(FIXTURE, 'out');

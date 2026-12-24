@@ -389,7 +389,8 @@ Everything is exported from `freemotion`.
 | `usePremounting()` | Whether the component is mounted early before its window to preload assets. |
 | `useVideoConfig()` | `{ fps, width, height, durationInFrames }` of the composition. |
 | `interpolate(input, inputRange, outputRange, options?)` | Maps a value between ranges, segment by segment, with `easing` and `extrapolateLeft`/`extrapolateRight` (`'extend'`, `'clamp'`, `'identity'` or `'wrap'`). |
-| `spring({ frame, fps, config?, from?, to?, delay?, durationInFrames? })` | A physical spring from `from` to `to`. `config`: `damping` (10), `mass` (1), `stiffness` (100), `overshootClamping` (false). `durationInFrames` stretches or shrinks the movement to settle (within 0.5% of the travel) that many frames after `delay`. |
+| `spring({ frame, fps, config?, from?, to?, delay?, durationInFrames?, durationRestThreshold?, reverse? })` | A physical spring from `from` to `to`. `config`: `damping` (10), `mass` (1), `stiffness` (100), `overshootClamping` (false). `durationInFrames` stretches or shrinks the movement to last that many frames, and `reverse` plays it backwards. |
+| `measureSpring({ fps, config?, threshold? })` | How many frames a spring takes to settle within `threshold` (0.005, or 0.5% of the travel) of its target. |
 | `Easing` | `linear`, `ease`, `quad`, `cubic`, `poly(n)`, `sin`, `circle`, `exp`, `elastic(b)`, `back(s)`, `bounce`, `bezier(x1, y1, x2, y2)` and the modifiers `in`, `out`, `inOut`. |
 | `<AbsoluteFill>` | A full-size, absolutely positioned flex column. The basic layer. |
 | `<Sequence from durationInFrames name? premountFor? layout>` | Shifts time for its children, optionally preloading before `from` with `premountFor`. |
@@ -517,7 +518,7 @@ loadFont({
 | Audio `startFrom` / `endAt` | `<Audio trimBefore={...} trimAfter={...}>` (frames). `<Video>` supports `trimBefore`, but not `trimAfter`. |
 | Remotion Player | `<Player composition={composition} />`; control with `frame`, `playing` and `muted`. |
 
-The following names are retained when moving imports from `remotion` to `freemotion`: `AbsoluteFill`, `Sequence`, `Series`, `Img`, `interpolate`, `spring`, `Easing`, `random`, `staticFile`, `useCurrentFrame`, `useVideoConfig`, `delayRender`, `continueRender` and `cancelRender`. Check component props when migrating: freemotion does not implement every Remotion prop. `<Composition>` is replaced by `defineComposition()` and is not a drop-in component.
+The following names are retained when moving imports from `remotion` to `freemotion`: `AbsoluteFill`, `Sequence`, `Series`, `Img`, `interpolate`, `spring`, `measureSpring`, `Easing`, `random`, `staticFile`, `useCurrentFrame`, `useVideoConfig`, `delayRender`, `continueRender` and `cancelRender`. Check component props when migrating: freemotion does not implement every Remotion prop. `<Composition>` is replaced by `defineComposition()` and is not a drop-in component.
 
 Common configuration migrations:
 
