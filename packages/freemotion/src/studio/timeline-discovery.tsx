@@ -33,11 +33,12 @@ const Discovery = ({ composition: { component: Composition, defaultProps, ...con
  * does not load their files either. Only what the project puts in the page itself, with a portal, does.
  */
 export function discoverTimeline(composition: AnyComposition): TimelineEntry[] {
-  let entries: TimelineEntry[] = [];
+  // By id, because <StrictMode> draws every component twice.
+  let entries = new Map<string, TimelineEntry>();
   const onStart = () => {
-    const found: TimelineEntry[] = [];
+    const found = new Map<string, TimelineEntry>();
     entries = found;
-    return (entry: TimelineEntry) => void found.push(entry);
+    return (entry: TimelineEntry) => void found.set(entry.id, entry);
   };
 
   // React keeps what waits for a promise as long as the promise exists, so each discovery has its own.
@@ -53,5 +54,5 @@ export function discoverTimeline(composition: AnyComposition): TimelineEntry[] {
     </DiscoveryBoundary>,
   ));
   root.unmount();
-  return entries;
+  return [...entries.values()];
 }

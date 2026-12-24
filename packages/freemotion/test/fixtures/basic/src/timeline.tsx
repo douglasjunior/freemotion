@@ -1,6 +1,6 @@
 // A composition whose sequences are only mounted when the playhead reaches them.
 import { defineComposition, Sequence, Series, useCurrentFrame } from 'freemotion';
-import { Suspense, use } from 'react';
+import { StrictMode, Suspense, use } from 'react';
 
 import { Ending } from './timeline-ending';
 
@@ -22,7 +22,7 @@ const captions = new Promise<readonly string[]>((resolve) => {
 const Captions = () => use(captions).map((text, i) => <Sequence key={text} name={text} from={i * 30} durationInFrames={30}><div /></Sequence>);
 
 const Timeline = () => (
-  <>
+  <StrictMode>
     <Sequence name="Music" track="sound"><div /></Sequence>
     <Sequence name="Scene" from={3} durationInFrames={4}><div /></Sequence>
     <Series>
@@ -32,7 +32,7 @@ const Timeline = () => (
       <Series.Sequence name="Ending, with a name that does not fit in its bar" track="scene" durationInFrames={5}><Ending /></Series.Sequence>
     </Series>
     <Suspense><Captions /></Suspense>
-  </>
+  </StrictMode>
 );
 
 export default defineComposition({ id: 'Timeline', component: Timeline, fps: 30, width: 64, height: 64, durationInFrames: 60 });

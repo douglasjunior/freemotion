@@ -204,7 +204,7 @@ describe('Sequence while the Studio looks for sequences', () => {
   const discover = (children: ReactNode) => {
     const entries: TimelineEntry[] = [];
     draw(0, <TimelineContext value={{ depth: 0, from: 0, to: 100, discover: entry => entries.push(entry) }}>{children}</TimelineContext>);
-    return entries.map(({ id: _id, ...entry }) => entry);
+    return entries;
   };
 
   it('reports the nested ones wherever they are', () => {
@@ -212,7 +212,7 @@ describe('Sequence while the Studio looks for sequences', () => {
       <Sequence name="scene" track="scene" from={40} durationInFrames={20}>
         <Sequence from={5}><Sequence name="title" track="text" from={1} durationInFrames={3}><div /></Sequence></Sequence>
       </Sequence>,
-    )).toEqual([
+    )).toMatchObject([
       { name: 'scene', track: 'scene', from: 40, to: 60, depth: 0 },
       { name: 'title', track: 'text', from: 46, to: 49, depth: 2 },
     ]);
@@ -227,7 +227,7 @@ describe('Sequence while the Studio looks for sequences', () => {
           <Sequence name="never" from={20}><div /></Sequence>
         </Sequence>
       </>,
-    )).toEqual([
+    )).toMatchObject([
       { name: 'early', track: undefined, from: 0, to: 10, depth: 0 },
       { name: 'parent', track: undefined, from: 80, to: 100, depth: 0 },
       { name: 'long', track: undefined, from: 90, to: 100, depth: 1 },
