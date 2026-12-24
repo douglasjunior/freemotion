@@ -66,7 +66,7 @@ jobs:
           esac
       - name: Install Chromium headless shell
         if: steps.tests.outputs.needed == 'true'
-        run: pnpm --filter freemotion exec playwright-core install --with-deps chromium-headless-shell
+        run: pnpm --filter freemotion exec playwright-core install chromium-headless-shell
       - name: End-to-end tests
         if: steps.tests.outputs.needed == 'true'
         run: pnpm test:e2e ${{ steps.tests.outputs.e2e }}
