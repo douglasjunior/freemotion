@@ -191,9 +191,10 @@ describe('Audio rendering pipeline e2e', () => {
     expect(code, stderr).toBe(0);
 
     const pcm = readPcmMono(output);
-    // Silent until the first track starts, on frame 15; every track is playing from frame 22 on.
+    // 32 copies of the tone at 1/32 of its volume, from frame 15 on: together, as loud as the tone.
+    const tone = computeRms(readPcmMono(TONE_WAV), 0, 24000);
     expect(computeRms(pcm, 0, 20000)).toBeLessThan(0.01);
-    expect(computeRms(pcm, 36000, 47000)).toBeGreaterThan(0.1);
+    expect(Math.abs(computeRms(pcm, 26000, 46000) - tone)).toBeLessThan(tone * 0.05);
   });
 
   it('fails with a fatal error when an audio file is missing', async () => {

@@ -28,11 +28,9 @@ const SfxNegative = () => (
 /** Enough tracks for a filtergraph that ffmpeg has to read from a file. */
 const ManyAudios = () => (
   <AbsoluteFill style={{ backgroundColor: '#112233' }}>
-    {Array.from({ length: 32 }, (_, i) => (
-      <Sequence key={i} from={15 + (i % 8)}>
-        <Audio src={staticFile('clips/tone.wav')} volume={0.03} />
-      </Sequence>
-    ))}
+    <Sequence from={15}>
+      {Array.from({ length: 32 }, (_, i) => <Audio key={i} src={staticFile('clips/tone.wav')} volume={1 / 32} />)}
+    </Sequence>
   </AbsoluteFill>
 );
 

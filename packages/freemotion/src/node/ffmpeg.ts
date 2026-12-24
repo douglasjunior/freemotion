@@ -1,8 +1,7 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { extname, join } from 'node:path';
-import { promisify } from 'node:util';
 
 
 export type VideoFormat = 'mp4' | 'webm' | 'mov' | 'gif';
@@ -223,9 +222,14 @@ export async function assertFfmpeg(binary: string): Promise<void> {
 }
 
 /** What `ffmpeg -version` prints. */
-export async function readFfmpegVersion(binary: string): Promise<string> {
-  const { stdout } = await promisify(execFile)(binary, ['-version']);
-  return stdout;
+export function readFfmpegVersion(binary: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(binary, ['-version'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    let output = '';
+    child.stdout.on('data', (chunk: Buffer) => (output += chunk));
+    child.on('error', error => reject(new Error(`freemotion: could not start ffmpeg ("${binary}"): ${error.message}`)));
+    child.on('close', () => resolve(output));
+  });
 }
 
 /**

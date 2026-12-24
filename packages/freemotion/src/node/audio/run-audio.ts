@@ -33,20 +33,17 @@ export async function mixAudio(
     }
 
     // 2. Write filtergraph files if present
-    let filterGraphOption: string | undefined;
     for (const pass of plan.passes) {
-      if (pass.filterComplexScript) {
-        filterGraphOption ??= filterGraphFileOption(await readFfmpegVersion(ffmpeg));
-        await writeFile(pass.filterComplexScript.path, pass.filterComplexScript.content, 'utf8');
+      if (pass.filterGraphFile) {
+        await writeFile(pass.filterGraphFile.path, pass.filterGraphFile.content, 'utf8');
       }
     }
 
     // 3. Execute all passes in sequence
+    const filterGraphOption = filterGraphFileOption(await readFfmpegVersion(ffmpeg));
     for (let passIdx = 0; passIdx < plan.passes.length; passIdx++) {
       const pass = plan.passes[passIdx]!;
-      const filterGraphArgs = filterGraphOption && pass.filterComplexScript
-        ? [filterGraphOption, pass.filterComplexScript.path]
-        : [];
+      const filterGraphArgs = pass.filterGraphFile ? [filterGraphOption, pass.filterGraphFile.path] : [];
       const fullArgs = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...filterGraphArgs, ...pass.args];
       await new Promise<void>((resolve, reject) => {
         const proc = spawn(ffmpeg, fullArgs, {
@@ -114,8 +111,8 @@ export async function mixAudio(
         await rm(envFile.path, { force: true }).catch(() => undefined);
       }
       for (const pass of plan.passes) {
-        if (pass.filterComplexScript) {
-          await rm(pass.filterComplexScript.path, { force: true }).catch(() => undefined);
+        if (pass.filterGraphFile) {
+          await rm(pass.filterGraphFile.path, { force: true }).catch(() => undefined);
         }
       }
       if (plan.passes.length > 1) {

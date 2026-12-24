@@ -35,7 +35,7 @@ export type EnvelopeFile = {
 export type AudioPass = {
   readonly args: readonly string[];
   /** Filtergraph too long for the command line. Not in `args`: the option depends on the ffmpeg version. */
-  readonly filterComplexScript?: {
+  readonly filterGraphFile?: {
     readonly path: string;
     readonly content: string;
   };
@@ -362,10 +362,10 @@ export async function planAudio({
 
     const fullFilterComplex = filterLines.join(';\n');
 
-    let filterComplexScript: { readonly path: string; readonly content: string } | undefined;
+    let filterGraphFile: { readonly path: string; readonly content: string } | undefined;
     if (fullFilterComplex.length > 2048) {
-      const scriptPath = join(tempDir, `filter_${passName}.txt`);
-      filterComplexScript = { path: scriptPath, content: fullFilterComplex };
+      const filterGraphPath = join(tempDir, `filter_${passName}.txt`);
+      filterGraphFile = { path: filterGraphPath, content: fullFilterComplex };
     } else {
       args.push('-filter_complex', fullFilterComplex);
     }
@@ -379,7 +379,7 @@ export async function planAudio({
 
     return {
       args,
-      filterComplexScript,
+      filterGraphFile,
       outputPath,
     };
   };
@@ -467,10 +467,10 @@ export async function planAudio({
   );
 
   const finalFilterComplex = combinerFilterLines.join(';\n');
-  let combinerScript: { readonly path: string; readonly content: string } | undefined;
+  let combinerFilterGraphFile: { readonly path: string; readonly content: string } | undefined;
   if (finalFilterComplex.length > 2048) {
-    const scriptPath = join(tempDir, 'filter_combiner.txt');
-    combinerScript = { path: scriptPath, content: finalFilterComplex };
+    const filterGraphPath = join(tempDir, 'filter_combiner.txt');
+    combinerFilterGraphFile = { path: filterGraphPath, content: finalFilterComplex };
   } else {
     combinerArgs.push('-filter_complex', finalFilterComplex);
   }
@@ -479,7 +479,7 @@ export async function planAudio({
 
   passes.push({
     args: combinerArgs,
-    filterComplexScript: combinerScript,
+    filterGraphFile: combinerFilterGraphFile,
     outputPath: finalOutputPath,
   });
 
