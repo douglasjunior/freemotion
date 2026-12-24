@@ -1,4 +1,4 @@
-// The messages between the Studio and a page that shows it in an iframe. Every time is in whole frames.
+// The messages between the Studio and a page that shows it in an iframe. Every time is in frames.
 import type { SequenceTrack } from '../runtime/timeline-registry.js';
 
 
@@ -62,8 +62,8 @@ export type PickedArea = {
 export type StudioPick = PickedArea & { readonly compositionId: string; readonly frame: number };
 
 export type StudioError = {
-  /** `build` when the project does not compile, `render` when a composition fails to draw. */
-  readonly kind: 'build' | 'render';
+  /** `build` when the project does not compile, `load` when it fails to start and `render` when a composition fails to draw. */
+  readonly kind: 'build' | 'load' | 'render';
   readonly compositionId?: string;
   readonly message: string;
   readonly stack?: string;
@@ -74,31 +74,43 @@ export type StudioSnapshot = {
   /** Version of freemotion. */
   readonly freemotion: string;
   /** The commands that this Studio accepts. */
-  readonly commands: readonly StudioCommand['type'][];
+  readonly commands: readonly CommandType[];
   readonly compositions: readonly StudioComposition[];
   readonly state: StudioState | null;
   readonly timeline: StudioTimeline | null;
   readonly error: StudioError | null;
 };
 
-export type StudioCommand =
-  | { readonly type: 'get-state' }
-  | { readonly type: 'get-timeline' }
-  | { readonly type: 'seek'; readonly frame: number; readonly compositionId?: string }
-  | { readonly type: 'select-composition'; readonly compositionId: string; readonly frame?: number }
-  | { readonly type: 'play'; readonly from?: number; readonly to?: number }
-  | { readonly type: 'pause' }
-  | { readonly type: 'set'; readonly loop?: boolean; readonly muted?: boolean; readonly range?: StudioRange | null }
-  | { readonly type: 'focus' }
-  | { readonly type: 'pick'; readonly mode: PickMode }
-  | { readonly type: 'cancel-pick' };
+type NoData = undefined;
 
-/** What the commands that answer with a value give. The others give `null`. */
-export type StudioCommandValues = {
+/** What each command takes. */
+export type CommandData = {
+  readonly 'get-state': NoData;
+  readonly 'get-timeline': NoData;
+  readonly seek: { readonly frame: number; readonly compositionId?: string };
+  readonly 'select-composition': { readonly compositionId: string; readonly frame?: number };
+  readonly play: { readonly from?: number; readonly to?: number };
+  readonly pause: NoData;
+  readonly set: { readonly loop?: boolean; readonly muted?: boolean; readonly range?: StudioRange | null };
+  readonly focus: NoData;
+  readonly pick: { readonly mode: PickMode };
+  readonly 'cancel-pick': NoData;
+};
+
+export type CommandType = keyof CommandData;
+
+/** What the Studio answers to each command. */
+export type CommandValue = {
   readonly 'get-state': StudioState;
   readonly 'get-timeline': StudioTimeline | null;
+  readonly seek: void;
+  readonly 'select-composition': void;
   readonly play: { readonly audioBlocked: boolean };
+  readonly pause: void;
+  readonly set: void;
+  readonly focus: void;
   readonly pick: StudioPick;
+  readonly 'cancel-pick': void;
 };
 
 export type RefusalReason =
@@ -109,7 +121,7 @@ export type RefusalReason =
   | 'unknown-composition'
   /** The person pressed Esc, or the page asked for something else to be picked. */
   | 'cancelled'
-  /** There is nothing to control: the project has no compositions or does not compile. */
+  /** There is nothing to control: the project has no compositions or does not load. */
   | 'unavailable';
 
 export type StudioResult = { readonly requestId: string | number } & (
@@ -117,21 +129,34 @@ export type StudioResult = { readonly requestId: string | number } & (
   | { readonly ok: false; readonly reason: RefusalReason; readonly message: string }
 );
 
-export type StudioEvent =
-  | ({ readonly type: 'ready' } & StudioSnapshot)
-  | ({ readonly type: 'state' } & StudioState)
-  | ({ readonly type: 'frame' } & StudioFrame)
-  | ({ readonly type: 'timeline' } & StudioTimeline)
-  | ({ readonly type: 'select' } & StudioSelection)
-  | { readonly type: 'error'; readonly error: StudioError | null }
-  | ({ readonly type: 'result' } & StudioResult);
+/** What the Studio tells the page. */
+export type StudioEventData = {
+  readonly ready: StudioSnapshot;
+  readonly state: StudioState;
+  readonly frame: StudioFrame;
+  readonly timeline: StudioTimeline;
+  readonly select: StudioSelection;
+  /** `null` when the project works again. */
+  readonly error: StudioError | null;
+  readonly result: StudioResult;
+};
 
 /** From the Studio to the page. */
-export type StudioMessage = { readonly source: 'freemotion-studio'; readonly version: 1 } & StudioEvent;
+export type StudioMessage = {
+  [Type in keyof StudioEventData]: {
+    readonly source: 'freemotion-studio';
+    readonly version: 1;
+    readonly type: Type;
+    readonly data: StudioEventData[Type];
+  };
+}[keyof StudioEventData];
 
 /** From the page to the Studio, which says nothing until it receives a `hello`. */
 export type PageMessage = {
   readonly target: 'freemotion-studio';
   readonly version: 1;
+  readonly type: CommandType | 'hello';
+  readonly data?: CommandData[CommandType];
+  /** Set to receive a `result`. */
   readonly requestId?: string | number;
-} & (StudioCommand | { readonly type: 'hello' });
+};

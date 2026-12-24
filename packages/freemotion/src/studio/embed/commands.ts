@@ -1,4 +1,4 @@
-import type { RefusalReason, StudioCommand } from '../../embed/protocol.js';
+import type { CommandData, CommandType, CommandValue, RefusalReason, StudioState } from '../../embed/protocol.js';
 
 
 /** The Studio understood a command, or part of it, but can't do it. */
@@ -8,9 +8,13 @@ export class CommandRefusal extends Error {
   }
 }
 
+/** Does one command, in the state that the page knows, and gives its answer. Throws a `CommandRefusal` when it can't. */
+export type CommandHandler<Type extends CommandType> = (data: CommandData[Type], state: StudioState) => CommandValue[Type] | Promise<CommandValue[Type]>;
+export type CommandHandlers<Types extends CommandType = CommandType> = { readonly [Type in Types]: CommandHandler<Type> };
+
 type Check = (value: unknown) => boolean;
 
-const isFrame: Check = Number.isInteger;
+const isFrame: Check = Number.isFinite;
 const isString: Check = value => typeof value === 'string';
 const isBoolean: Check = value => typeof value === 'boolean';
 const isRange: Check = (value) => {
@@ -21,7 +25,7 @@ const isPickMode: Check = value => value === 'point' || value === 'area';
 const optional = (check: Check): Check => value => value === undefined || check(value);
 
 /** The fields of each command. */
-const FIELDS: { readonly [Type in StudioCommand['type']]: Record<Exclude<keyof Extract<StudioCommand, { type: Type }>, 'type'>, Check> } = {
+const FIELDS: { readonly [Type in CommandType]: { readonly [Name in keyof CommandData[Type]]-?: Check } } = {
   'get-state': {},
   'get-timeline': {},
   seek: { frame: isFrame, compositionId: optional(isString) },
@@ -34,19 +38,19 @@ const FIELDS: { readonly [Type in StudioCommand['type']]: Record<Exclude<keyof E
   'cancel-pick': {},
 };
 
-export const COMMANDS = Object.keys(FIELDS) as StudioCommand['type'][];
+export const COMMANDS = Object.keys(FIELDS) as CommandType[];
 
-/** Checks a message of the page, which can be anything. */
-export function parseCommand(message: { readonly type: string }): StudioCommand {
-  const { type } = message;
-  if (!Object.hasOwn(FIELDS, type)) {
+const isCommand = (type: string): type is CommandType => Object.hasOwn(FIELDS, type);
+
+/** Does the command of a message of the page, which can be anything. */
+export async function runCommand(handlers: CommandHandlers, state: StudioState, type: string, data: unknown): Promise<unknown> {
+  if (!isCommand(type)) {
     throw new CommandRefusal('unsupported', `This version of the Studio has no "${type}" command.`);
   }
-  const fields: Record<string, Check> = FIELDS[type as StudioCommand['type']];
-  const values: Record<string, unknown> = message;
-  const wrong = Object.keys(fields).find(name => !fields[name]!(values[name]));
+  const values = (data ?? {}) as Record<string, unknown>;
+  const wrong = Object.entries<Check>(FIELDS[type]).find(([name, check]) => !check(values[name]));
   if (wrong) {
-    throw new CommandRefusal('invalid', `"${wrong}" is missing or wrong in the "${type}" command.`);
+    throw new CommandRefusal('invalid', `"${wrong[0]}" is missing or wrong in the "${type}" command.`);
   }
-  return message as StudioCommand;
+  return (handlers[type] as CommandHandler<CommandType>)(values as CommandData[CommandType], state);
 }

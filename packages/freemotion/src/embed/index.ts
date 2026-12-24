@@ -1,17 +1,18 @@
 // `freemotion/embed`: controls a Studio that the page shows in an iframe. This file runs in the browser
 // as it is, without a bundler, so it can only import types.
 import type {
+  CommandData,
+  CommandType,
+  CommandValue,
   PageMessage,
   PickMode,
   RefusalReason,
-  StudioCommand,
-  StudioCommandValues,
   StudioError,
-  StudioEvent,
-  StudioMessage,
   StudioFrame,
+  StudioMessage,
   StudioPick,
   StudioRange,
+  StudioResult,
   StudioSelection,
   StudioSnapshot,
   StudioState,
@@ -26,14 +27,15 @@ export type ConnectStudioOptions = {
   readonly origin: string;
   /** The Studio is connected. It is called again when the Studio reloads, as when the list of compositions changes. */
   readonly onReady?: (snapshot: StudioSnapshot) => void;
-  /** Something other than the frame changed. */
+  /** The state, when it connects and when something other than the frame changes. */
   readonly onState?: (state: StudioState) => void;
-  /** Up to 10 times per second while it plays, and always for the frame where it stops. */
+  /** The frame changed: up to 10 times per second while it plays, and always for the one where it stops. */
   readonly onFrame?: (frame: StudioFrame) => void;
+  /** The named sequences, once the Studio finds them and when they change. */
   readonly onTimeline?: (timeline: StudioTimeline) => void;
   /** Someone clicked a sequence of the timeline. */
   readonly onSelect?: (selection: StudioSelection) => void;
-  /** The project stopped working or, with `null`, works again. */
+  /** The problem of the project or `null` without one, when it connects and when it changes. */
   readonly onError?: (error: StudioError | null) => void;
 };
 
@@ -53,7 +55,7 @@ export type StudioConnection = {
   readonly play: (range?: Partial<StudioRange>) => Promise<{ readonly audioBlocked: boolean }>;
   readonly pause: () => Promise<void>;
   /** `range` highlights a part of the timeline, as dragging with Shift does. `null` clears it. */
-  readonly set: (options: { readonly loop?: boolean; readonly muted?: boolean; readonly range?: StudioRange | null }) => Promise<void>;
+  readonly set: (options: CommandData['set']) => Promise<void>;
   /**
    * Pauses and waits for the person to click a point of the picture, or to drag over an area. It fails with
    * the reason `cancelled` if they press Esc, or after `cancelPick` or another `pick`.
@@ -75,21 +77,84 @@ export class StudioCommandError extends Error {
 }
 
 type Request = {
-  readonly command: StudioCommand['type'];
+  readonly type: CommandType;
   readonly resolve: (value: never) => void;
   readonly reject: (error: StudioCommandError) => void;
 };
 
+/** Connects to the Studio of an iframe, now and every time it loads. Connect once to each iframe. */
 export function connectStudio(iframe: HTMLIFrameElement, options: ConnectStudioOptions): StudioConnection {
   const { origin } = options;
   const requests = new Map<string | number, Request>();
-  // Other connections to the same iframe receive the answers too, and must not take them as theirs.
+  // The answers to a connection that was closed may still arrive, and this one must not take them as its own.
   const connectionId = Math.random().toString(36).slice(2);
   let lastRequest = 0;
   let isConnected = false;
 
-  const post = (message: StudioCommand | { readonly type: 'hello' }, requestId?: string) => {
-    iframe.contentWindow?.postMessage({ target: 'freemotion-studio', version: 1, requestId, ...message } satisfies PageMessage, origin);
+  const post = (message: Omit<PageMessage, 'target' | 'version'>) => {
+    iframe.contentWindow?.postMessage({ target: 'freemotion-studio', version: 1, ...message } satisfies PageMessage, origin);
+  };
+
+  const send = <Type extends CommandType>(type: Type, data: CommandData[Type]) => new Promise<CommandValue[Type]>((resolve, reject) => {
+    if (!isConnected || !iframe.contentWindow) {
+      reject(new StudioCommandError('disconnected', 'The Studio is not connected.'));
+      return;
+    }
+    lastRequest += 1;
+    const requestId = `${connectionId}-${lastRequest}`;
+    requests.set(requestId, { type, resolve, reject });
+    post({ type, data, requestId });
+  });
+
+  const settle = (result: StudioResult) => {
+    const request = requests.get(result.requestId);
+    requests.delete(result.requestId);
+    if (result.ok) {
+      request?.resolve(result.value as never);
+    } else {
+      request?.reject(new StudioCommandError(result.reason, result.message));
+    }
+  };
+
+  const receive = ({ type, data }: StudioMessage) => {
+    switch (type) {
+      case 'ready':
+        isConnected = true;
+        options.onReady?.(data);
+        if (data.state) {
+          options.onState?.(data.state);
+        }
+        if (data.timeline) {
+          options.onTimeline?.(data.timeline);
+        }
+        options.onError?.(data.error);
+        break;
+      case 'state':
+        options.onState?.(data);
+        break;
+      case 'frame':
+        options.onFrame?.(data);
+        break;
+      case 'timeline':
+        options.onTimeline?.(data);
+        break;
+      case 'select':
+        options.onSelect?.(data);
+        break;
+      case 'error':
+        options.onError?.(data);
+        break;
+      case 'result':
+        settle(data);
+        break;
+    }
+  };
+
+  const onMessage = (event: MessageEvent<Partial<StudioMessage> | null>) => {
+    const isFromStudio = event.source === iframe.contentWindow && event.origin === origin;
+    if (isFromStudio && event.data?.source === 'freemotion-studio' && event.data.version === 1) {
+      receive(event.data as StudioMessage);
+    }
   };
 
   const disconnect = () => {
@@ -103,66 +168,6 @@ export function connectStudio(iframe: HTMLIFrameElement, options: ConnectStudioO
     post({ type: 'hello' });
   };
 
-  const send = <Value = void>(command: StudioCommand) => new Promise<Value>((resolve, reject) => {
-    if (!isConnected || !iframe.contentWindow) {
-      reject(new StudioCommandError('disconnected', 'The Studio is not connected.'));
-      return;
-    }
-    lastRequest += 1;
-    const requestId = `${connectionId}-${lastRequest}`;
-    requests.set(requestId, { command: command.type, resolve, reject });
-    post(command, requestId);
-  });
-
-  const receive = (event: StudioEvent) => {
-    switch (event.type) {
-      case 'ready':
-        isConnected = true;
-        options.onReady?.(event);
-        if (event.state) {
-          options.onState?.(event.state);
-        }
-        if (event.timeline) {
-          options.onTimeline?.(event.timeline);
-        }
-        options.onError?.(event.error);
-        break;
-      case 'state':
-        options.onState?.(event);
-        break;
-      case 'frame':
-        options.onFrame?.(event);
-        break;
-      case 'timeline':
-        options.onTimeline?.(event);
-        break;
-      case 'select':
-        options.onSelect?.(event);
-        break;
-      case 'error':
-        options.onError?.(event.error);
-        break;
-      case 'result': {
-        const request = requests.get(event.requestId);
-        requests.delete(event.requestId);
-        if (event.ok) {
-          request?.resolve(event.value as never);
-        } else {
-          request?.reject(new StudioCommandError(event.reason, event.message));
-        }
-        break;
-      }
-    }
-  };
-
-  const onMessage = (event: MessageEvent<Partial<StudioMessage> | null>) => {
-    const isFromStudio = event.source === iframe.contentWindow && event.origin === origin;
-    if (isFromStudio && event.data?.source === 'freemotion-studio' && event.data.version === 1) {
-      const { source: _source, version: _version, ...studioEvent } = event.data as StudioMessage;
-      receive(studioEvent);
-    }
-  };
-
   window.addEventListener('message', onMessage);
   iframe.addEventListener('load', connect);
   // The Studio may have loaded before. Until it does, the iframe has an empty page that nobody can answer from.
@@ -171,18 +176,18 @@ export function connectStudio(iframe: HTMLIFrameElement, options: ConnectStudioO
   }
 
   return {
-    getState: () => send<StudioCommandValues['get-state']>({ type: 'get-state' }),
-    getTimeline: () => send<StudioCommandValues['get-timeline']>({ type: 'get-timeline' }),
-    seek: (frame, compositionId) => send({ type: 'seek', frame, compositionId }),
-    selectComposition: (compositionId, frame) => send({ type: 'select-composition', compositionId, frame }),
-    play: range => send<StudioCommandValues['play']>({ type: 'play', ...range }),
-    pause: () => send({ type: 'pause' }),
-    set: changes => send({ type: 'set', ...changes }),
-    pick: mode => send<StudioCommandValues['pick']>({ type: 'pick', mode }),
-    cancelPick: () => send({ type: 'cancel-pick' }),
-    focus: () => send({ type: 'focus' }),
+    getState: () => send('get-state', undefined),
+    getTimeline: () => send('get-timeline', undefined),
+    seek: (frame, compositionId) => send('seek', { frame, compositionId }),
+    selectComposition: (compositionId, frame) => send('select-composition', { compositionId, frame }),
+    play: (range = {}) => send('play', range),
+    pause: () => send('pause', undefined),
+    set: changes => send('set', changes),
+    pick: mode => send('pick', { mode }),
+    cancelPick: () => send('cancel-pick', undefined),
+    focus: () => send('focus', undefined),
     close: () => {
-      if ([...requests.values()].some(({ command }) => command === 'pick')) {
+      if ([...requests.values()].some(({ type }) => type === 'pick')) {
         post({ type: 'cancel-pick' });
       }
       window.removeEventListener('message', onMessage);

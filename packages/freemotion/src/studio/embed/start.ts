@@ -1,5 +1,5 @@
 import { EMBED_OPTIONS_ID, type EmbedOptions } from '../../shared/embed-options.js';
-import { BROKEN_FILES_EVENT, CHECK_FILES_EVENT, PROJECT_CHANGE_EVENT } from '../../shared/studio-events.js';
+import { CHECK_FILES_EVENT, FIXED_FILES_EVENT, PROJECT_CHANGE_EVENT } from '../../shared/studio-events.js';
 import type { HotImportMeta } from '../hot.js';
 
 import { EmbedChannel } from './channel.js';
@@ -11,7 +11,7 @@ type ViteError = { readonly err: BuildError & { readonly id?: string } };
 /** Tells the page when the project stops compiling, and when all that it uses compiles again. */
 function reportBuildErrors(channel: EmbedChannel): void {
   const errors = new Map<string, BuildError>();
-  const report = () => channel.setError('build', [...errors.values()].at(-1));
+  const report = () => channel.setError('build', [...errors.values()].at(-1) ?? null);
 
   const hot = (import.meta as HotImportMeta).hot;
   hot?.on<ViteError>('vite:error', ({ err: { id = '', message, stack } }) => {
@@ -27,8 +27,8 @@ function reportBuildErrors(channel: EmbedChannel): void {
   };
   hot?.on(PROJECT_CHANGE_EVENT, checkFiles);
   hot?.on('vite:afterUpdate', checkFiles);
-  hot?.on<readonly string[]>(BROKEN_FILES_EVENT, (broken) => {
-    [...errors.keys()].filter(file => !broken.includes(file)).forEach(file => errors.delete(file));
+  hot?.on<readonly string[]>(FIXED_FILES_EVENT, (files) => {
+    files.forEach(file => errors.delete(file));
     report();
   });
 }

@@ -67,6 +67,10 @@ describe('keyAction', () => {
   it('returns null for unknown keys', () => {
     expect(keyAction({ key: 'a' }, ctx)).toBeNull();
     expect(keyAction({ key: 'Enter' }, ctx)).toBeNull();
-    expect(keyAction({ key: 'Escape' }, ctx)).toBeNull();
+  });
+
+  it('maps Esc to cancel, even in an input', () => {
+    expect(keyAction({ key: 'Escape' }, ctx)).toEqual({ type: 'cancel' });
+    expect(keyAction({ key: 'Escape', target: { tagName: 'INPUT' } as unknown as EventTarget }, ctx)).toEqual({ type: 'cancel' });
   });
 });

@@ -13,8 +13,15 @@ type Pick = {
   readonly reject: (refusal: CommandRefusal) => void;
 };
 
+export type PickControls = {
+  readonly pick: Pick | null;
+  readonly start: (mode: PickMode) => Promise<StudioPick>;
+  readonly finish: (picked: StudioPick) => void;
+  readonly cancel: () => void;
+};
+
 /** Lets the page ask for a point or an area of the picture, one at a time. */
-export function usePick() {
+export function usePick(): PickControls {
   const [pick, setPick] = useState<Pick | null>(null);
   const latest = useRef<Pick | null>(null);
 

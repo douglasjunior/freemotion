@@ -203,7 +203,7 @@ const studio = connectStudio(document.querySelector<HTMLIFrameElement>('#studio'
   onReady: ({ compositions }) => listCompositions(compositions),
   onFrame: ({ compositionId, frame }) => showPosition(compositionId, frame),
   onSelect: ({ sequence }) => showDetails(sequence),
-  onError: error => showProblem(error), // null when the project works again
+  onError: error => showProblem(error), // null when there is none
 });
 
 playButton.onclick = () => studio.play({ from: 120, to: 240 });
@@ -211,22 +211,24 @@ playButton.onclick = () => studio.play({ from: 120, to: 240 });
 
 Commands work from `onReady` on, and give a promise.
 
-`freemotion/embed` has no dependencies and works without a bundler: serve the file that `import.meta.resolve('freemotion/embed')` gives and load it with `<script type="module">`. Every time is in frames; divide by the `fps` of the state to get seconds.
+`freemotion/embed` has no dependencies and works without a bundler: serve the file that `import.meta.resolve('freemotion/embed')` gives and load it with `<script type="module">`. Every time is in frames, and a fraction goes to the closest one; divide by the `fps` of the state to get seconds. Connect once to each iframe: it follows the studio when it reloads.
+
+When the studio connects, it calls `onReady` and then `onState`, `onTimeline` and `onError` with what there is at that moment. After that:
 
 | Handler | When it is called |
 |---|---|
-| `onReady(snapshot)` | The studio connected, or reloaded because the list of compositions changed. It has the compositions, the state, the timeline and the error, if there is one. |
+| `onReady(snapshot)` | The studio reloaded, as when the list of compositions changes. The snapshot has the compositions, the state, the timeline and the error, if there is one. |
 | `onState(state)` | The composition, `playing`, `loop`, `muted` or `range` changed. The person selects a `range` by dragging over the timeline with <kbd>Shift</kbd>, and clears it with <kbd>Esc</kbd>. |
 | `onFrame({ compositionId, frame, playing })` | The frame changed: up to 10 times per second during playback, and always for the frame where it stops. |
 | `onTimeline({ compositionId, sequences })` | The studio found the named sequences, or they changed. Each has a `name`, a `track`, and goes from `from` to the frame before `to`. |
 | `onSelect({ compositionId, sequence })` | Someone clicked a sequence of the timeline. |
-| `onError(error)` | The project does not compile (`kind: 'build'`) or a composition fails to draw (`kind: 'render'`). `null` when it works again. |
+| `onError(error)` | The project does not compile (`kind: 'build'`), compiles but fails to start (`'load'`) or has a composition that fails to draw (`'render'`). `null` when it works again. |
 
 | Command | What it does |
 |---|---|
 | `seek(frame, compositionId?)` | Pauses and goes to the closest frame that exists. |
 | `selectComposition(compositionId, frame?)` | Pauses and shows a composition. |
-| `play({ from?, to? }?)` | Plays, or only until the frame before `to`. Gives `{ audioBlocked }`: browsers may not allow sound before the person uses the studio, and then it plays without it. |
+| `play({ from?, to? }?)` | Plays, or only until the frame before `to`. From the last frame it starts over, unless there is a `from`. Gives `{ audioBlocked }`: browsers may not allow sound before the person uses the studio, and then it plays without it. |
 | `pause()` | Pauses. |
 | `set({ loop?, muted?, range? })` | Changes the options. `range: { from, to }` highlights a part of the timeline, and `null` clears it. |
 | `pick('point' \| 'area')` | Pauses, gives the keyboard to the studio and waits for the person to click or drag over the picture. Gives `{ compositionId, frame, x, y }`, and `width` and `height` for an area, from 0 to 1 of the picture. |
@@ -242,8 +244,8 @@ A command that can't be done fails with a `StudioCommandError`, whose `reason` i
 
 `freemotion/embed` wraps `postMessage`, and its types describe every message (`StudioMessage` and `PageMessage`):
 
-- The page sends `{ target: 'freemotion-studio', version: 1, type, requestId?, ... }`. The first one is `hello`, again every time the iframe loads. The others are the commands: `seek`, `select-composition`, `play`, `pause`, `set`, `pick`, `cancel-pick`, `get-state`, `get-timeline` and `focus`.
-- The studio sends `{ source: 'freemotion-studio', version: 1, type, ... }`: `ready`, `state`, `frame`, `timeline`, `select`, `error`, and a `result` for each command with a `requestId`.
+- The page sends `{ target: 'freemotion-studio', version: 1, type, data?, requestId? }`. The first one is `hello`, again every time the iframe loads. The others are the commands: `seek`, `select-composition`, `play`, `pause`, `set`, `pick`, `cancel-pick`, `get-state`, `get-timeline` and `focus`.
+- The studio sends `{ source: 'freemotion-studio', version: 1, type, data }`: `ready`, `state`, `frame`, `timeline`, `select`, `error`, and a `result` for each command with a `requestId`.
 
 The studio only listens to the page around it, if its origin is one of `--embed-origin`, and says nothing before its `hello`. Without `--embed-origin` it neither listens nor sends anything.
 

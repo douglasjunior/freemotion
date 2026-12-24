@@ -1,8 +1,8 @@
 import type {
-  StudioCommand,
+  CommandType,
   StudioComposition,
   StudioError,
-  StudioEvent,
+  StudioEventData,
   StudioFrame,
   StudioMessage,
   StudioRange,
@@ -12,22 +12,19 @@ import type {
 } from '../../embed/protocol.js';
 import type { EmbedOptions } from '../../shared/embed-options.js';
 
-import { CommandRefusal, COMMANDS, parseCommand } from './commands.js';
+import { CommandRefusal, COMMANDS, runCommand, type CommandHandlers } from './commands.js';
 
-
-/** The commands that change the Studio. The channel answers the others by itself. */
-export type StudioAction = Exclude<StudioCommand, { type: 'get-state' | 'get-timeline' }>;
 
 export type EmbeddedStudio = {
   readonly compositions: readonly StudioComposition[];
-  /** Gives the value to answer with. Throws a `CommandRefusal` when it can't do it. */
-  readonly run: (action: StudioAction, state: StudioState) => unknown;
+  /** The commands that the Studio does. The channel answers the ones that only ask for something. */
+  readonly handlers: CommandHandlers<Exclude<CommandType, 'get-state' | 'get-timeline'>>;
 };
 
 /** While it plays, the frame is sent 10 times per second at most. */
 const FRAME_INTERVAL_MS = 100;
 
-type IncomingMessage = { readonly type: string; readonly requestId?: string | number };
+type IncomingMessage = { readonly type: string; readonly data?: unknown; readonly requestId?: string | number };
 
 function isForStudio(data: unknown): data is IncomingMessage {
   const message = data as Record<string, unknown> | null;
@@ -51,7 +48,7 @@ export class EmbedChannel {
   private studio: EmbeddedStudio | undefined;
   private state: StudioState | null = null;
   private timeline: StudioTimeline | null = null;
-  private errors: { readonly build?: StudioError; readonly render?: StudioError } = {};
+  private readonly errors = new Map<StudioError['kind'], StudioError>();
   private sentFrame: (StudioFrame & { readonly at: number }) | undefined;
 
   constructor(private readonly options: EmbedOptions) {
@@ -71,37 +68,41 @@ export class EmbedChannel {
       this.timeline = null;
     }
     if (!previous || !isSameState(previous, state)) {
-      this.send({ type: 'state', ...state });
+      this.send('state', state);
     }
     this.sendFrame(state);
   }
 
   setTimeline(timeline: StudioTimeline): void {
     this.timeline = timeline;
-    this.send({ type: 'timeline', ...timeline });
+    this.send('timeline', timeline);
   }
 
   select(compositionId: string, sequence: StudioSequence): void {
-    this.send({ type: 'select', compositionId, sequence });
+    this.send('select', { compositionId, sequence });
   }
 
-  /** Without an error, it says that the project works again. */
-  setError(kind: StudioError['kind'], error?: Omit<StudioError, 'kind'>): void {
+  /** With `null`, that problem is over. */
+  setError(kind: StudioError['kind'], error: Omit<StudioError, 'kind'> | null): void {
     const previous = this.error;
-    this.errors = { ...this.errors, [kind]: error && { kind, ...error } };
+    if (error) {
+      this.errors.set(kind, { kind, ...error });
+    } else {
+      this.errors.delete(kind);
+    }
     if (this.error?.kind === previous?.kind && this.error?.message === previous?.message) {
       return;
     }
     if (this.studio) {
-      this.send({ type: 'error', error: this.error });
+      this.send('error', this.error);
     } else {
       this.announce();
     }
   }
 
-  /** A project that doesn't compile may also fail to draw, and compiling comes first. */
+  /** The first problem to solve: what doesn't compile doesn't load, and what doesn't load isn't drawn. */
   private get error(): StudioError | null {
-    return this.errors.build ?? this.errors.render ?? null;
+    return this.errors.get('build') ?? this.errors.get('load') ?? this.errors.get('render') ?? null;
   }
 
   private readonly onMessage = ({ source, origin, data }: MessageEvent<unknown>): void => {
@@ -112,9 +113,8 @@ export class EmbedChannel {
       this.pageOrigin = origin;
       this.isAnnounced = false;
       this.announce();
-      // Nobody waits any more for what the page asked before.
       if (this.state) {
-        this.studio?.run({ type: 'cancel-pick' }, this.state);
+        void this.studio?.handlers['cancel-pick'](undefined, this.state); // Nobody waits for it any more.
       }
     } else if (origin === this.pageOrigin) {
       void this.answer(data);
@@ -127,8 +127,7 @@ export class EmbedChannel {
       return;
     }
     this.isAnnounced = true;
-    this.send({
-      type: 'ready',
+    this.send('ready', {
       freemotion: this.options.version,
       commands: COMMANDS,
       compositions: this.studio?.compositions ?? [],
@@ -138,38 +137,35 @@ export class EmbedChannel {
     });
   }
 
-  private async answer(message: IncomingMessage): Promise<void> {
-    const { requestId } = message;
+  private async answer({ type, data, requestId }: IncomingMessage): Promise<void> {
     try {
-      const value = await this.run(parseCommand(message)) ?? null;
+      const value = await this.run(type, data) ?? null;
       if (requestId !== undefined) {
-        this.send({ type: 'result', requestId, ok: true, value });
+        this.send('result', { requestId, ok: true, value });
       }
     } catch (error) {
       if (!(error instanceof CommandRefusal)) {
         throw error;
       }
       if (requestId !== undefined) {
-        this.send({ type: 'result', requestId, ok: false, reason: error.reason, message: error.message });
+        this.send('result', { requestId, ok: false, reason: error.reason, message: error.message });
       }
     }
   }
 
-  private run(command: StudioCommand): unknown {
+  private async run(type: string, data: unknown): Promise<unknown> {
     if (!this.studio || !this.state) {
       throw new CommandRefusal('unavailable', this.error?.message ?? 'The project has no compositions.');
     }
-    if (command.type === 'pick' && this.error) {
+    if (type === 'pick' && this.error) {
       throw new CommandRefusal('unavailable', `There is no picture: ${this.error.message}`);
     }
-    switch (command.type) {
-      case 'get-state':
-        return this.state;
-      case 'get-timeline':
-        return this.timeline;
-      default:
-        return this.studio.run(command, this.state);
-    }
+    const handlers: CommandHandlers = {
+      ...this.studio.handlers,
+      'get-state': (_, state) => state,
+      'get-timeline': () => this.timeline,
+    };
+    return runCommand(handlers, this.state, type, data);
   }
 
   /** The frame where it stops is never skipped, because `playing` changes with it. */
@@ -180,13 +176,13 @@ export class EmbedChannel {
     const isTooSoon = playing && sentFrame?.playing && now - sentFrame.at < FRAME_INTERVAL_MS;
     if (!isSame && !isTooSoon) {
       this.sentFrame = { compositionId, frame, playing, at: now };
-      this.send({ type: 'frame', compositionId, frame, playing });
+      this.send('frame', { compositionId, frame, playing });
     }
   }
 
-  private send(event: StudioEvent): void {
+  private send<Type extends keyof StudioEventData>(type: Type, data: StudioEventData[Type]): void {
     if (this.pageOrigin && this.isAnnounced) {
-      window.parent.postMessage({ source: 'freemotion-studio', version: 1, ...event } satisfies StudioMessage, this.pageOrigin);
+      window.parent.postMessage({ source: 'freemotion-studio', version: 1, type, data } as StudioMessage, this.pageOrigin);
     }
   }
 }

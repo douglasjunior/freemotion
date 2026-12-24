@@ -23,7 +23,7 @@ try {
   const error = reason instanceof Error ? reason : new Error(String(reason));
   // The next change may fix it.
   (import.meta as HotImportMeta).hot?.on(PROJECT_CHANGE_EVENT, () => location.reload());
-  embed?.setError('render', { message: error.message, stack: error.stack });
+  embed?.setError('load', { message: error.message, stack: error.stack });
   root.render(
     <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', background: '#09090d' }}>
       <ErrorPanel error={error} />

@@ -1,3 +1,5 @@
+import type { Mock } from 'vitest';
+
 import type { StudioMessage, StudioState } from '../../embed/protocol.js';
 
 import { EmbedChannel, type EmbeddedStudio } from './channel.js';
@@ -14,7 +16,7 @@ describe('EmbedChannel', () => {
   const page = { postMessage: vi.fn<(message: StudioMessage, origin: string) => void>() };
   let listen: (event: { source: unknown; origin: string; data: unknown }) => void;
   let channel: EmbedChannel;
-  let run: ReturnType<typeof vi.fn<EmbeddedStudio['run']>>;
+  let handlers: { [Type in keyof EmbeddedStudio['handlers']]: Mock<EmbeddedStudio['handlers'][Type]> };
 
   /** The messages that the page received since the last time, without what is the same in all of them. */
   const received = () => page.postMessage.mock.calls.splice(0).map(([{ source: _source, version: _version, ...event }]) => event);
@@ -24,16 +26,25 @@ describe('EmbedChannel', () => {
 
   const open = () => {
     channel.setState(state);
-    channel.attach({ compositions: [], run });
+    channel.attach({ compositions: [], handlers });
     post({ type: 'hello' });
     received();
-    run.mockClear();
+    handlers['cancel-pick'].mockClear();
   };
 
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['performance'] });
     page.postMessage.mockClear();
-    run = vi.fn<EmbeddedStudio['run']>();
+    handlers = {
+      seek: vi.fn(),
+      'select-composition': vi.fn(),
+      play: vi.fn(),
+      pause: vi.fn(),
+      set: vi.fn(),
+      focus: vi.fn(),
+      pick: vi.fn(),
+      'cancel-pick': vi.fn(),
+    };
     vi.stubGlobal('window', { parent: page, addEventListener: (_: string, listener: typeof listen) => (listen = listener) });
     channel = new EmbedChannel({ version: '1.2.3', origins: [PAGE] });
   });
@@ -46,16 +57,17 @@ describe('EmbedChannel', () => {
   describe('connection', () => {
     it('says nothing until the page says hello, and then only to that page', () => {
       channel.setState(state);
-      channel.attach({ compositions: [], run });
+      channel.attach({ compositions: [], handlers });
       channel.setTimeline({ compositionId: 'Intro', sequences: [] });
       expect(received()).toEqual([]);
 
       post({ type: 'hello' });
       expect(page.postMessage.mock.calls.map(([, origin]) => origin)).toEqual([PAGE]);
       expect(received()).toEqual([
-        expect.objectContaining({
-          type: 'ready', freemotion: '1.2.3', compositions: [], state, timeline: { compositionId: 'Intro', sequences: [] }, error: null,
-        }),
+        {
+          type: 'ready',
+          data: expect.objectContaining({ freemotion: '1.2.3', compositions: [], state, timeline: { compositionId: 'Intro', sequences: [] }, error: null }),
+        },
       ]);
     });
 
@@ -63,7 +75,7 @@ describe('EmbedChannel', () => {
       post({ type: 'hello' });
       channel.setState(state);
       expect(received()).toEqual([]);
-      channel.attach({ compositions: [], run });
+      channel.attach({ compositions: [], handlers });
       expect(types()).toEqual(['ready']);
     });
 
@@ -71,7 +83,7 @@ describe('EmbedChannel', () => {
       open();
       post({ type: 'hello' });
       expect(types()).toEqual(['ready']);
-      expect(run).toHaveBeenCalledWith({ type: 'cancel-pick' }, state);
+      expect(handlers['cancel-pick']).toHaveBeenCalledOnce();
     });
 
     it.each([
@@ -82,7 +94,7 @@ describe('EmbedChannel', () => {
       ['a wrong request id', { requestId: {} }, {}],
     ])('ignores a hello from or for %s', (_, data, from) => {
       channel.setState(state);
-      channel.attach({ compositions: [], run });
+      channel.attach({ compositions: [], handlers });
       post({ type: 'hello', ...data }, from);
       expect(received()).toEqual([]);
     });
@@ -93,9 +105,9 @@ describe('EmbedChannel', () => {
 
     it('ignores commands before the hello', () => {
       channel.setState(state);
-      channel.attach({ compositions: [], run });
+      channel.attach({ compositions: [], handlers });
       post({ type: 'pause' });
-      expect(run).not.toHaveBeenCalled();
+      expect(handlers.pause).not.toHaveBeenCalled();
     });
   });
 
@@ -104,9 +116,9 @@ describe('EmbedChannel', () => {
 
     it('sends the state when something other than the frame changes', () => {
       channel.setState({ ...state, muted: true });
-      expect(received()).toEqual([{ type: 'state', ...state, muted: true }]);
+      expect(received()).toEqual([{ type: 'state', data: { ...state, muted: true } }]);
       channel.setState({ ...state, muted: true, frame: 5 });
-      expect(received()).toEqual([{ type: 'frame', compositionId: 'Intro', frame: 5, playing: false }]);
+      expect(received()).toEqual([{ type: 'frame', data: { compositionId: 'Intro', frame: 5, playing: false } }]);
     });
 
     it('compares ranges by their frames, as a page can send back the one that it received', () => {
@@ -121,17 +133,16 @@ describe('EmbedChannel', () => {
       received();
 
       for (let frame = 1; frame <= 30; frame++) {
-        vi.advanceTimersByTime(1000 / 30);
+        vi.advanceTimersByTime(34); // 30 frames per second
         channel.setState({ ...playing, frame });
       }
-      const frames = received().map(event => (event.type === 'frame' ? event.frame : event.type));
-      expect(frames.length).toBeGreaterThanOrEqual(7);
-      expect(frames.length).toBeLessThanOrEqual(10);
+      const sent = Array.from({ length: 10 }, (_, i) => ({ type: 'frame', data: { compositionId: 'Intro', frame: 3 * (i + 1), playing: true } }));
+      expect(received()).toEqual(sent);
 
       channel.setState({ ...playing, frame: 31 });
       expect(received()).toEqual([]);
       channel.setState({ ...state, frame: 31 });
-      expect(received()).toContainEqual({ type: 'frame', compositionId: 'Intro', frame: 31, playing: false });
+      expect(received()).toContainEqual({ type: 'frame', data: { compositionId: 'Intro', frame: 31, playing: false } });
     });
 
     it('sends every frame that someone goes to', () => {
@@ -143,7 +154,7 @@ describe('EmbedChannel', () => {
       channel.setState({ ...state, frame: 5 });
       received();
       channel.setState({ ...state, compositionId: 'Outro', frame: 5 });
-      expect(received()).toContainEqual({ type: 'frame', compositionId: 'Outro', frame: 5, playing: false });
+      expect(received()).toContainEqual({ type: 'frame', data: { compositionId: 'Outro', frame: 5, playing: false } });
     });
 
     it('forgets the timeline of the previous composition', async () => {
@@ -152,7 +163,7 @@ describe('EmbedChannel', () => {
       received();
       post({ type: 'get-timeline', requestId: 1 });
       await vi.waitFor(() => expect(page.postMessage).toHaveBeenCalled());
-      expect(received()).toEqual([{ type: 'result', requestId: 1, ok: true, value: null }]);
+      expect(received()).toEqual([{ type: 'result', data: { requestId: 1, ok: true, value: null } }]);
     });
   });
 
@@ -163,94 +174,95 @@ describe('EmbedChannel', () => {
     it('connects a page to a project that does not load', () => {
       post({ type: 'hello' });
       channel.setError('build', { message: build.message });
-      expect(received()).toEqual([expect.objectContaining({ type: 'ready', state: null, compositions: [], error: build })]);
+      expect(received()).toEqual([{ type: 'ready', data: expect.objectContaining({ state: null, compositions: [], error: build }) }]);
     });
 
     it('tells when an error appears and when there is none, the ones of the build first', () => {
       open();
-      channel.setError('build');
+      channel.setError('build', null);
       expect(received()).toEqual([]);
       channel.setError('render', { message: render.message });
       channel.setError('build', { message: build.message });
       channel.setError('build', { message: build.message });
-      channel.setError('build');
-      channel.setError('render');
-      expect(received().map(event => event.type === 'error' && event.error)).toEqual([render, build, render, null]);
+      channel.setError('build', null);
+      channel.setError('render', null);
+      expect(received()).toEqual([render, build, render, null].map(data => ({ type: 'error', data })));
     });
   });
 
   describe('commands', () => {
     beforeEach(open);
 
-    const answerTo = async (data: object) => {
-      post({ requestId: 'a', ...data });
+    const answerTo = async (type: string, data?: object) => {
+      post({ type, data, requestId: 'a' });
       await vi.waitFor(() => expect(page.postMessage).toHaveBeenCalled());
-      return received()[0];
+      const [answer, ...others] = received();
+      expect(others).toEqual([]);
+      expect(answer).toMatchObject({ type: 'result', data: { requestId: 'a' } });
+      return answer!.data;
     };
 
     it('gives the state', async () => {
-      expect(await answerTo({ type: 'get-state' })).toEqual({ type: 'result', requestId: 'a', ok: true, value: state });
+      expect(await answerTo('get-state')).toEqual({ requestId: 'a', ok: true, value: state });
     });
 
-    it('runs the others in the Studio and answers with what it gives', async () => {
-      run.mockResolvedValue({ audioBlocked: true });
-      expect(await answerTo({ type: 'play', from: 3 })).toEqual({ type: 'result', requestId: 'a', ok: true, value: { audioBlocked: true } });
-      expect(run).toHaveBeenCalledWith(expect.objectContaining({ type: 'play', from: 3 }), state);
+    it('answers with what the Studio gives, or with null', async () => {
+      handlers.play.mockResolvedValue({ audioBlocked: true });
+      expect(await answerTo('play', { from: 3 })).toEqual({ requestId: 'a', ok: true, value: { audioBlocked: true } });
+      expect(handlers.play).toHaveBeenCalledWith({ from: 3 }, state);
+      expect(await answerTo('pause')).toEqual({ requestId: 'a', ok: true, value: null });
     });
 
     it.each([null, { from: 3, to: 9 }])('accepts the range %o', async (range) => {
-      expect(await answerTo({ type: 'set', range })).toMatchObject({ ok: true });
-      expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ range }), state);
+      expect(await answerTo('set', { range })).toMatchObject({ ok: true });
+      expect(handlers.set).toHaveBeenLastCalledWith({ range }, state);
     });
 
-    it('says why it refuses a command', async () => {
-      run.mockImplementation(() => {
+    it('says why the Studio refuses a command', async () => {
+      handlers['select-composition'].mockImplementation(() => {
         throw new CommandRefusal('unknown-composition', 'There is no composition "X".');
       });
-      expect(await answerTo({ type: 'select-composition', compositionId: 'X' }))
-        .toEqual({ type: 'result', requestId: 'a', ok: false, reason: 'unknown-composition', message: 'There is no composition "X".' });
+      expect(await answerTo('select-composition', { compositionId: 'X' }))
+        .toEqual({ requestId: 'a', ok: false, reason: 'unknown-composition', message: 'There is no composition "X".' });
     });
 
     it.each(['explode', 'constructor', '__proto__'])('does not support "%s"', async (type) => {
-      expect(await answerTo({ type })).toMatchObject({ ok: false, reason: 'unsupported' });
+      expect(await answerTo(type)).toMatchObject({ ok: false, reason: 'unsupported' });
     });
 
     it.each([
-      { type: 'seek' },
-      { type: 'seek', frame: '3' },
-      { type: 'seek', frame: 1.5 },
-      { type: 'seek', frame: NaN },
-      { type: 'seek', frame: 1, compositionId: 2 },
-      { type: 'select-composition' },
-      { type: 'play', to: null },
-      { type: 'set', loop: 'yes' },
-      { type: 'set', range: { from: 1 } },
-      { type: 'set', range: [1, 2] },
-      { type: 'pick', mode: 'circle' },
-    ])('refuses %o', async (command) => {
-      expect(await answerTo(command)).toMatchObject({ ok: false, reason: 'invalid' });
-      expect(run).not.toHaveBeenCalled();
+      ['seek', undefined],
+      ['seek', { frame: '3' }],
+      ['seek', { frame: NaN }],
+      ['seek', { frame: 1, compositionId: 2 }],
+      ['select-composition', {}],
+      ['play', { to: null }],
+      ['set', { loop: 'yes' }],
+      ['set', { range: { from: 1 } }],
+      ['set', { range: [1, 2] }],
+      ['pick', { mode: 'circle' }],
+    ] as const)('refuses %s with %o', async (type, data) => {
+      expect(await answerTo(type, data)).toMatchObject({ ok: false, reason: 'invalid' });
+      expect(handlers[type]).not.toHaveBeenCalled();
     });
 
     it('picks nothing while there is an error instead of a picture', async () => {
       channel.setError('render', { message: 'x is undefined' });
       received();
-      page.postMessage.mockClear();
-      expect(await answerTo({ type: 'pick', mode: 'point' })).toMatchObject({ ok: false, reason: 'unavailable' });
+      expect(await answerTo('pick', { mode: 'point' })).toMatchObject({ ok: false, reason: 'unavailable' });
     });
 
     it('answers nothing without a request id', async () => {
       post({ type: 'explode' });
-      expect(await answerTo({ type: 'get-state' })).toMatchObject({ requestId: 'a' });
-      expect(received()).toEqual([]);
+      expect(await answerTo('get-state')).toMatchObject({ ok: true });
     });
 
     it('is unavailable without a composition', async () => {
       channel = new EmbedChannel({ version: '1.2.3', origins: [PAGE] });
-      channel.attach({ compositions: [], run });
+      channel.attach({ compositions: [], handlers });
       post({ type: 'hello' });
       received();
-      expect(await answerTo({ type: 'pause' })).toMatchObject({ ok: false, reason: 'unavailable' });
+      expect(await answerTo('pause')).toMatchObject({ ok: false, reason: 'unavailable' });
     });
   });
 });

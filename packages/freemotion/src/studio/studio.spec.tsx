@@ -1,6 +1,7 @@
 import type { AnyComposition } from '../runtime/composition.js';
 
-import { readUrl, timecode } from './studio.js';
+import { timecode } from './studio.js';
+import { readUrl } from './use-studio-view.js';
 
 
 describe('timecode', () => {

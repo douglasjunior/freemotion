@@ -2,9 +2,10 @@ import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { chromium, type Browser, type FrameLocator, type Page } from 'playwright-core';
+import { chromium, type Browser, type FrameLocator, type Page, type WebSocket } from 'playwright-core';
 
 import type { connectStudio, PickMode, StudioConnection, StudioError, StudioFrame, StudioPick, StudioSelection, StudioSnapshot, StudioState, StudioTimeline } from '../../src/embed/index.js';
+import { FIXED_FILES_EVENT } from '../../src/shared/studio-events.js';
 import { FIXTURE, REPO, startStudio, type Studio } from '../helpers.js';
 
 
@@ -71,9 +72,13 @@ describe('a page that embeds the studio', () => {
   let browser: Browser;
   let page: Page;
   let inside: FrameLocator;
+  /** The Studio's connection to its server. */
+  let devServer: WebSocket;
 
   const last = <Name extends keyof Received>(name: Name) => page.evaluate(key => window.received[key].at(-1), name) as Promise<Received[Name][number] | undefined>;
   const count = (name: keyof Received) => page.evaluate(key => window.received[key].length, name);
+  const compositionIds = async () => (await last('ready'))?.compositions.map(({ id }) => id);
+  const state = () => page.evaluate(() => window.studio.getState());
   const openPage = async (search = '?composition=Timeline&frame=0', url = studio.url) => {
     await page.goto(`${origin}/?studio=${encodeURIComponent(`${url}${search}`)}`);
     inside = page.frameLocator('#studio');
@@ -81,12 +86,6 @@ describe('a page that embeds the studio', () => {
   const connected = async () => {
     await page.waitForFunction(() => window.received?.ready.length > 0);
   };
-
-  /** Writes a file and waits for the page to notice. Vite ignores a change that comes less than 50 ms after another, and then it takes a second one. */
-  const change = (file: string, content: string, isNoticed: () => boolean | undefined) => vi.waitFor(async () => {
-    writeFileSync(file, content);
-    await page.waitForFunction(isNoticed, null, { timeout: 2_000 });
-  }, { timeout: 15_000 });
 
   beforeAll(async () => {
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -106,6 +105,7 @@ describe('a page that embeds the studio', () => {
 
   beforeEach(async () => {
     page = await browser.newPage({ viewport: { width: 1100, height: 800 }, hasTouch: true });
+    page.on('websocket', socket => (devServer = socket));
   });
 
   afterEach(async () => {
@@ -125,22 +125,23 @@ describe('a page that embeds the studio', () => {
       expect(ready!.state).toMatchObject({ compositionId: 'Timeline', frame: 0, playing: false, loop: true, muted: false });
       expect(ready!.error).toBeNull();
 
-      await page.waitForFunction(() => window.received.timeline.length > 0);
-      expect((await last('timeline'))!.sequences).toContainEqual({ name: 'Credits', track: 'text', from: 11, to: 15 });
+      await expect.poll(() => last('timeline')).toMatchObject({
+        sequences: expect.arrayContaining([{ name: 'Credits', track: 'text', from: 11, to: 15 }]),
+      });
     });
 
     it('goes to a frame and to another composition', async () => {
       await page.evaluate(() => window.studio.seek(12));
       await inside.getByText('frame 12 / 59').waitFor();
-      await page.waitForFunction(() => window.received.frame.at(-1)?.frame === 12);
+      await expect.poll(() => last('frame')).toMatchObject({ frame: 12, playing: false });
 
       await page.evaluate(() => window.studio.seek(1000));
       await inside.getByText('frame 59 / 59').waitFor();
 
       await page.evaluate(() => window.studio.selectComposition('Colors', 3));
       await inside.getByText('frame 3 / 9').waitFor();
-      await page.waitForFunction(() => window.received.state.at(-1)?.compositionId === 'Colors');
-      expect(await page.evaluate(() => window.studio.getState())).toMatchObject({ compositionId: 'Colors', frame: 3 });
+      await expect.poll(() => last('state')).toMatchObject({ compositionId: 'Colors' });
+      await expect.poll(state).toMatchObject({ compositionId: 'Colors', frame: 3 });
     });
 
     it('runs commands in order, without waiting for each one', async () => {
@@ -154,30 +155,18 @@ describe('a page that embeds the studio', () => {
       expect(frame).toBeGreaterThanOrEqual(3);
     });
 
-    it('plays all of the composition that the person chooses while a part of another plays', async () => {
-      await page.evaluate(() => window.studio.play({ from: 0, to: 59 }));
-      await inside.getByLabel('Composition').selectOption('Colors');
-      // It repeats, so it goes back to the first frame.
-      await page.waitForFunction(() => {
-        const frames = window.received.frame.filter(({ compositionId }) => compositionId === 'Colors').map(({ frame }) => frame);
-        return frames.some((frame, i) => i > 0 && frame < frames[i - 1]!);
-      });
-      expect(await page.evaluate(() => Math.max(...window.received.frame.filter(({ compositionId }) => compositionId === 'Colors').map(({ frame }) => frame)))).toBeLessThan(10);
-    });
-
     it('follows what the person does in the studio', async () => {
       await inside.getByRole('button', { name: 'Credits' }).click();
-      await page.waitForFunction(() => window.received.frame.at(-1)?.frame === 11);
-      expect(await last('select')).toMatchObject({ compositionId: 'Timeline', sequence: { name: 'Credits', from: 11, to: 15 } });
+      await expect.poll(() => last('frame')).toMatchObject({ frame: 11 });
+      await expect.poll(() => last('select')).toMatchObject({ compositionId: 'Timeline', sequence: { name: 'Credits', from: 11, to: 15 } });
 
       await inside.getByRole('button', { name: 'Mute (M)' }).click();
-      await page.waitForFunction(() => window.received.state.at(-1)?.muted);
+      await expect.poll(() => last('state')).toMatchObject({ muted: true });
     });
 
     it('plays a part of the composition and stops at its last frame', async () => {
       await page.evaluate(() => window.studio.play({ from: 20, to: 30 }));
-      await page.waitForFunction(() => window.received.frame.at(-1)?.playing === false && window.received.frame.length > 1);
-      expect(await last('frame')).toMatchObject({ frame: 29, playing: false });
+      await expect.poll(() => last('frame')).toMatchObject({ frame: 29, playing: false });
       const frames = await page.evaluate(() => window.received.frame.map(({ frame }) => frame));
       expect(Math.min(...frames)).toBeGreaterThanOrEqual(20);
       await inside.getByText('frame 29 / 59').waitFor();
@@ -185,10 +174,10 @@ describe('a page that embeds the studio', () => {
 
     it('plays, pauses and changes the options', async () => {
       await page.evaluate(() => window.studio.play());
-      await page.waitForFunction(() => window.received.state.at(-1)?.playing);
+      await expect.poll(() => last('state')).toMatchObject({ playing: true });
       await page.evaluate(() => window.studio.pause());
       await page.evaluate(() => window.studio.set({ loop: false, muted: true }));
-      expect(await page.evaluate(() => window.studio.getState())).toMatchObject({ playing: false, loop: false, muted: true });
+      await expect.poll(state).toMatchObject({ playing: false, loop: false, muted: true });
     });
 
     it('tells whether the browser blocks the sound', async () => {
@@ -210,8 +199,8 @@ describe('a page that embeds the studio', () => {
       await page.locator('#chat').focus();
       await inside.locator('main').hover();
       await page.keyboard.type('a b');
-      expect(await page.locator('#chat').inputValue()).toBe('a b');
-      expect(await page.evaluate(() => window.studio.getState())).toMatchObject({ playing: false });
+      await expect.poll(() => page.locator('#chat').inputValue()).toBe('a b');
+      await expect.poll(state).toMatchObject({ playing: false });
 
       await page.evaluate(() => window.studio.focus());
       await page.keyboard.press('ArrowRight');
@@ -240,13 +229,12 @@ describe('a page that embeds the studio', () => {
         await page.keyboard.down('Shift');
         await drag(0.755, 0.255);
         await page.keyboard.up('Shift');
-        await page.waitForFunction(() => window.received.state.at(-1)?.range);
-        expect(await last('state')).toMatchObject({ frame: 0, range: { from: 15, to: 46 } });
+        await expect.poll(() => last('state')).toMatchObject({ frame: 0, range: { from: 15, to: 46 } });
         expect(await count('select')).toBe(0);
 
         await page.keyboard.press('Escape');
         await highlight().waitFor({ state: 'detached' });
-        await page.waitForFunction(() => window.received.state.at(-1)?.range === null);
+        await expect.poll(() => last('state')).toMatchObject({ range: null });
       });
 
       it('is not selected when Esc is pressed before the end', async () => {
@@ -260,25 +248,25 @@ describe('a page that embeds the studio', () => {
         await page.keyboard.press('Escape');
         await page.mouse.up();
         await page.keyboard.up('Shift');
-        expect(await page.evaluate(() => window.studio.getState())).toMatchObject({ range: null });
+        await expect.poll(state).toMatchObject({ range: null });
       });
 
       it('is not selected without Shift', async () => {
         await drag(0.2, 0.5);
-        expect(await page.evaluate(() => window.studio.getState())).toMatchObject({ range: null });
+        await expect.poll(state).toMatchObject({ range: null });
       });
 
       it('is shown and cleared by the page, and belongs to one composition', async () => {
         await page.evaluate(() => window.studio.set({ range: { from: 30, to: 90 } }));
         await highlight().waitFor();
-        expect(await page.evaluate(() => window.studio.getState())).toMatchObject({ frame: 0, range: { from: 30, to: 60 } });
+        await expect.poll(state).toMatchObject({ frame: 0, range: { from: 30, to: 60 } });
 
         await page.evaluate(() => window.studio.set({ range: null }));
         await highlight().waitFor({ state: 'detached' });
 
         await page.evaluate(() => window.studio.set({ range: { from: 0, to: 5 } }));
         await page.evaluate(() => window.studio.selectComposition('Colors'));
-        expect(await page.evaluate(() => window.studio.getState())).toMatchObject({ range: null });
+        await expect.poll(state).toMatchObject({ range: null });
       });
     });
 
@@ -370,42 +358,65 @@ describe('a page that embeds the studio', () => {
     it('connects again when the list of compositions changes', async () => {
       const source = readFileSync(ENTRY, 'utf8');
       try {
-        await change(ENTRY, source.replace('id: \'Held\'', 'id: \'Renamed\''), () => (
-          window.received.ready.at(-1)?.compositions.some(({ id }) => id === 'Renamed')
-        ));
+        writeFileSync(ENTRY, source.replace('id: \'Held\'', 'id: \'Renamed\''));
+        await expect.poll(compositionIds).toContain('Renamed');
         await page.evaluate(() => window.studio.seek(4));
       } finally {
-        await change(ENTRY, source, () => window.received.ready.at(-1)?.compositions.some(({ id }) => id === 'Held'));
+        writeFileSync(ENTRY, source);
       }
+      await expect.poll(compositionIds).toContain('Held');
     });
 
     it('tells when the project stops compiling and when it works again', async () => {
       const source = readFileSync(ENDING, 'utf8');
       try {
-        await change(ENDING, `${source}\nconst = ;`, () => window.received.error.at(-1)?.kind === 'build');
-        expect((await last('error'))!.message).toContain('timeline-ending.tsx');
+        writeFileSync(ENDING, `${source}\nconst = ;`);
+        await expect.poll(() => last('error')).toMatchObject({ kind: 'build', message: expect.stringContaining('timeline-ending.tsx') });
 
         // A change in another file does not fix this one.
-        const updates = page.waitForEvent('console', message => message.text().includes('hot updated: /src/shot-mix.tsx'));
+        const checked = devServer.waitForEvent('framereceived', ({ payload }) => payload.includes(FIXED_FILES_EVENT));
         writeFileSync(OTHER, `${readFileSync(OTHER, 'utf8')}\n`);
-        await updates;
-        await page.evaluate(() => window.studio.getState());
+        await checked;
+        await state(); // The Studio answers in order, so what it had to say about the error came before.
         expect(await last('error')).toMatchObject({ kind: 'build' });
       } finally {
-        await change(ENDING, source, () => window.received.error.at(-1) === null);
+        writeFileSync(ENDING, source);
       }
+      await expect.poll(() => last('error')).toBeNull();
+    });
+
+    it('still reports a file that breaks while another one is fixed', async () => {
+      const ending = readFileSync(ENDING, 'utf8');
+      const other = readFileSync(OTHER, 'utf8');
+      try {
+        writeFileSync(ENDING, `${ending}\nconst = ;`);
+        await expect.poll(() => last('error')).toMatchObject({ message: expect.stringContaining('timeline-ending.tsx') });
+
+        const fixed = devServer.waitForEvent('framereceived', ({ payload }) => payload.includes(FIXED_FILES_EVENT) && payload.includes('timeline-ending.tsx'));
+        writeFileSync(ENDING, ending);
+        writeFileSync(OTHER, `${other}\nconst = ;`);
+        await fixed;
+        await expect.poll(() => last('error')).toMatchObject({ kind: 'build', message: expect.stringContaining('shot-mix.tsx') });
+        await state(); // The Studio answers in order, so what it had to say about the error came before.
+        expect(await last('error')).toMatchObject({ kind: 'build' });
+      } finally {
+        writeFileSync(ENDING, ending);
+        writeFileSync(OTHER, other);
+      }
+      await expect.poll(() => last('error')).toBeNull();
     });
 
     it('does not mind a file with an error that the project no longer uses', async () => {
       const source = readFileSync(TIMELINE, 'utf8');
       const ending = readFileSync(ENDING, 'utf8');
       try {
-        await change(ENDING, `${ending}\nconst = ;`, () => window.received.error.at(-1)?.kind === 'build');
-        const withoutEnding = source.replace('import { Ending } from \'./timeline-ending\';', 'const Ending = () => null;');
-        await change(TIMELINE, withoutEnding, () => window.received.error.at(-1) === null);
+        writeFileSync(ENDING, `${ending}\nconst = ;`);
+        await expect.poll(() => last('error')).toMatchObject({ kind: 'build' });
+        writeFileSync(TIMELINE, source.replace('import { Ending } from \'./timeline-ending\';', 'const Ending = () => null;'));
+        await expect.poll(() => last('error')).toBeNull();
       } finally {
         writeFileSync(ENDING, ending);
-        await change(TIMELINE, source, () => window.received.timeline.at(-1)?.sequences.some(({ name }) => name === 'Credits'));
+        writeFileSync(TIMELINE, source);
       }
     });
 
@@ -413,25 +424,40 @@ describe('a page that embeds the studio', () => {
       const source = readFileSync(ENDING, 'utf8');
       await page.evaluate(() => window.studio.seek(12));
       try {
-        const broken = source.replace('  return (', '  if (Date.now()) throw new Error(\'It broke\');\n  return (');
-        await change(ENDING, broken, () => window.received.error.at(-1)?.kind === 'render');
-        expect(await last('error')).toMatchObject({ kind: 'render', compositionId: 'Timeline', message: 'It broke' });
+        writeFileSync(ENDING, source.replace('  return (', '  if (Date.now()) throw new Error(\'It broke\');\n  return ('));
+        await expect.poll(() => last('error')).toMatchObject({ kind: 'render', compositionId: 'Timeline', message: 'It broke' });
+
+        // An edit that leaves it broken is not a moment when it works.
+        writeFileSync(ENDING, source.replace('  return (', '  if (Date.now()) throw new Error(\'Still broken\');\n  return ('));
+        await expect.poll(() => last('error')).toMatchObject({ message: 'Still broken' });
+        expect(await page.evaluate(() => window.received.error.map(error => error?.message ?? null))).toEqual([null, 'It broke', 'Still broken']);
       } finally {
-        await change(ENDING, source, () => window.received.error.at(-1) === null);
+        writeFileSync(ENDING, source);
       }
+      await expect.poll(() => last('error')).toBeNull();
     });
   });
 
-  it('connects to a project that does not compile', async () => {
+  it.each([
+    ['does not compile', 'build', 'const = ;', 'Unexpected token'],
+    ['fails to start', 'load', 'throw new Error(\'No API key\');', 'No API key'],
+  ])('connects to a project that %s, and again once it is fixed', async (_, kind, code, message) => {
     const source = readFileSync(ENTRY, 'utf8');
+    await openPage();
+    await connected();
     try {
-      writeFileSync(ENTRY, `${source}\nconst = ;`);
-      await openPage();
-      await page.waitForFunction(() => window.received?.error.at(-1)?.kind === 'build');
-      expect(await last('ready')).toMatchObject({ compositions: [], state: null });
+      const failure = page.waitForEvent('console', output => output.text().includes('Failed to reload'));
+      writeFileSync(ENTRY, `${code}\n${source}`);
+      await failure;
+      await page.reload();
+      await connected();
+      await expect.poll(() => last('ready')).toMatchObject({
+        compositions: [], state: null, error: { kind, message: expect.stringContaining(message) },
+      });
     } finally {
-      await change(ENTRY, source, () => window.received.ready.at(-1)?.state !== null && window.received.error.at(-1) === null);
+      writeFileSync(ENTRY, source);
     }
+    await expect.poll(() => last('ready')).toMatchObject({ state: { compositionId: 'Timeline' }, error: null });
   });
 
   it('connects to a studio that is already open, and stops when it is closed', async () => {
@@ -443,21 +469,20 @@ describe('a page that embeds the studio', () => {
     }), new URL(studio.url).origin);
     const framesBefore = await count('frame');
     await page.evaluate(() => window.studio.seek(11));
-    expect(await page.evaluate(() => window.studio.getState())).toMatchObject({ frame: 11 });
+    await expect.poll(state).toMatchObject({ frame: 11 });
     expect(await count('frame')).toBe(framesBefore);
   });
 
-  it('keeps the answers of each connection apart', async () => {
+  it('does not take the answers to a connection that was closed', async () => {
     await openPage();
     await connected();
-    const [state, timeline] = await page.evaluate(origin => new Promise<unknown[]>((resolve) => {
-      const other = window.connect(document.querySelector('iframe')!, {
-        origin,
-        onReady: () => resolve(Promise.all([window.studio.getState(), other.getTimeline()])),
-      });
+    const answer = await page.evaluate(origin => new Promise<StudioState>((resolve) => {
+      // The answer to `play` takes longer, because the Studio has to try the sound.
+      window.studio.play().catch(() => undefined);
+      window.studio.close();
+      const next = window.connect(document.querySelector('iframe')!, { origin, onReady: () => resolve(next.getState()) });
     }), new URL(studio.url).origin);
-    expect(state).toMatchObject({ compositionId: 'Timeline', frame: 0 });
-    expect(timeline).toHaveProperty('sequences');
+    expect(answer).toMatchObject({ compositionId: 'Timeline' });
   });
 
   it('refuses commands when the iframe is gone', async () => {

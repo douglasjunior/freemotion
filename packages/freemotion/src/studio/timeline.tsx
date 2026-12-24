@@ -1,12 +1,13 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { StudioRange } from '../embed/protocol.js';
 import type { AnyComposition } from '../runtime/composition.js';
 import type { SequenceTrack, TimelineEntry } from '../runtime/timeline-registry.js';
 
+import type { RangeDragAction } from './studio-view.js';
 import { font, ui } from './theme.js';
+import { useTimelineDrag } from './timeline-drag.js';
 import { layoutTimeline, type TimelineEntries, type TimelineLane } from './timeline-layout.js';
-import { useRangeDrag } from './timeline-range.js';
 import { watchTimeline } from './timeline-watch.js';
 
 
@@ -83,46 +84,47 @@ export type TimelineProps = {
   readonly composition: AnyComposition;
   readonly frame: number;
   /** Called with the sequences of the composition, and again when they change. */
-  readonly onDiscover: (entries: readonly TimelineEntry[]) => void;
-  readonly onSelect: (entry: TimelineEntry) => void;
-  /** The part that is selected. */
+  readonly onDiscover: (composition: AnyComposition, entries: readonly TimelineEntry[]) => void;
+  /** Called with the sequence that someone clicks. */
+  readonly onSelect: (composition: AnyComposition, entry: TimelineEntry) => void;
+  /** The part to highlight. */
   readonly range: StudioRange | null;
-  /** Lets the person select a part. */
-  readonly onRange?: (range: StudioRange) => void;
+  /** Lets the person select a part, by dragging with Shift. */
+  readonly onRangeDrag?: (action: RangeDragAction) => void;
 };
 
 /** The named sequences of a composition, in a lane per track. */
-export function Timeline({ composition, frame, range, onDiscover, onSelect, onRange }: TimelineProps) {
+export function Timeline({ composition, frame, range, onDiscover, onSelect, onRangeDrag }: TimelineProps) {
   const [entries, setEntries] = useState<TimelineEntries>({ discovered: [], late: [] });
   useEffect(() => watchTimeline(composition, (found) => {
     setEntries(found);
-    onDiscover([...found.discovered, ...found.late]);
+    onDiscover(composition, [...found.discovered, ...found.late]);
   }), [composition, onDiscover]);
   const lanes = useMemo(() => layoutTimeline(entries), [entries]);
   const duration = composition.durationInFrames;
-  const { track, draft, handlers } = useRangeDrag(duration, onRange);
-  if (lanes.length === 0 && !onRange) {
+  const select = useCallback((entry: TimelineEntry) => onSelect(composition, entry), [composition, onSelect]);
+  const { track, handlers } = useTimelineDrag(duration, onRangeDrag);
+  if (lanes.length === 0 && !onRangeDrag) {
     return null;
   }
 
-  const selected = draft ?? range;
   const labelWidth = lanes.some(({ track }) => track) ? LABEL_WIDTH : 0;
   return (
     <section
       aria-label="Sequences"
       {...handlers}
-      style={{ userSelect: onRange && 'none', maxHeight: ROW_HEIGHT * 7, padding: '8px 16px', overflowY: 'auto', background: ui.panel, borderTop: `1px solid ${ui.line}` }}
+      style={{ userSelect: onRangeDrag && 'none', maxHeight: ROW_HEIGHT * 7, padding: '8px 16px', overflowY: 'auto', background: ui.panel, borderTop: `1px solid ${ui.line}` }}
     >
       <div style={{ position: 'relative', minHeight: ROW_HEIGHT }}>
-        <Lanes lanes={lanes} labelWidth={labelWidth} duration={duration} onSelect={onSelect} />
+        <Lanes lanes={lanes} labelWidth={labelWidth} duration={duration} onSelect={select} />
         <div ref={track} style={{ position: 'absolute', inset: `0 0 0 ${labelWidth}px`, pointerEvents: 'none' }}>
-          {selected && (
+          {range && (
             <div
               data-freemotion-range
               style={{
                 position: 'absolute',
-                left: `${(selected.from / duration) * 100}%`,
-                width: `${((selected.to - selected.from) / duration) * 100}%`,
+                left: `${(range.from / duration) * 100}%`,
+                width: `${((range.to - range.from) / duration) * 100}%`,
                 height: '100%',
                 boxSizing: 'border-box',
                 border: `1px solid ${ui.accent}`,
