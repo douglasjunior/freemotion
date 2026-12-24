@@ -203,8 +203,8 @@ npx freemotion render --all                      # every composition, to out/
 | `.webm` | VP9, CRF 32 | Supports alpha with `yuva420p`. Needs an ffmpeg built with `libvpx`. |
 | `.mov` | ProRes / H.264 | ProRes HQ by default, supports alpha with ProRes 4444 (`yuva444p10le`). |
 | `.gif` | Palette per video | For lighter files, shrink it with `--scale 0.5` and drop frames with `--every-nth-frame 2`. |
-| `.png` | Lossless | A single frame (`--frame`). ffmpeg is not needed. |
-| `.svg` | CSS keyframes | A vector file that plays by itself, in browsers and GitHub READMEs. ffmpeg is not needed. See [Animated SVG](#animated-svg). |
+| `.png` | Lossless | A single frame (`--frame`). ffmpeg is only needed to read a `<Video>`. |
+| `.svg` | CSS keyframes | A vector file that plays by itself, in browsers and GitHub READMEs. ffmpeg is only needed to read a `<Video>`. See [Animated SVG](#animated-svg). |
 
 <details>
 <summary><b>All render options</b></summary>

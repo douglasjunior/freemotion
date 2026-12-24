@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { EventEmitter, PassThrough } from 'node:stream';
 
 import { hasFfmpeg } from '../../../test/ffmpeg.js';
+import * as ffmpegModule from '../ffmpeg.js';
 import type { MemoryLevel } from '../memory.js';
 
 import { FrameService } from './frame-service.js';
@@ -56,6 +57,7 @@ describe('FrameService', () => {
   const newService = () => new FrameService({ memory, spawn: spawnFfmpeg as unknown as typeof spawn });
 
   beforeEach(() => {
+    vi.spyOn(ffmpegModule, 'assertFfmpeg').mockResolvedValue();
     vi.spyOn(probeModule, 'probeMedia').mockResolvedValue({
       width: 64,
       height: 64,
@@ -160,6 +162,7 @@ describe('the decoders FrameService keeps', () => {
   beforeEach(() => {
     processes.length = 0;
     memoryLevel = 'plenty';
+    vi.spyOn(ffmpegModule, 'assertFfmpeg').mockResolvedValue();
     vi.spyOn(probeModule, 'probeMedia').mockResolvedValue({
       width: 64, height: 64, fps: 30, duration: 10, start: 0, codec: 'h264', pixFmt: 'yuv420p', hasAlpha: false, hasAudio: false,
     });

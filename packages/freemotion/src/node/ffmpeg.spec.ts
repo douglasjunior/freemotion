@@ -214,7 +214,26 @@ describe('ffmpegArgs', () => {
 
 describe('assertFfmpeg', () => {
   it('explains how to install a missing binary', async () => {
-    await expect(assertFfmpeg('/nonexistent/ffmpeg-binary')).rejects.toThrow(/brew install ffmpeg/);
+    await expect(assertFfmpeg('/nonexistent/ffmpeg-binary')).rejects.toThrow(/was not found \("\/nonexistent\/ffmpeg-binary"\).*brew install ffmpeg/s);
+  });
+
+  it('explains a file that the system can not run', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'freemotion-ffmpeg-')), 'ffmpeg.exe');
+    writeFileSync(file, 'half a download');
+    await expect(assertFfmpeg(file)).rejects.toThrow(/does not work .* could not start: .*may be damaged.*brew install ffmpeg/s);
+  });
+
+  it('shows what a broken binary says', async () => {
+    // Node.js has no `-version` option.
+    await expect(assertFfmpeg(process.execPath)).rejects.toThrow(/does not work .* code 9: .*bad option: -version.*may be damaged.*brew install ffmpeg/s);
+  });
+
+  it.skipIf(process.platform === 'win32')('refuses another program', async () => {
+    await expect(assertFfmpeg('/bin/echo')).rejects.toThrow(/"\/bin\/echo" is not ffmpeg.*brew install ffmpeg/s);
+  });
+
+  it.skipIf(!hasFfmpeg)('accepts an ffmpeg that works', async () => {
+    await expect(assertFfmpeg('ffmpeg')).resolves.toBeUndefined();
   });
 });
 

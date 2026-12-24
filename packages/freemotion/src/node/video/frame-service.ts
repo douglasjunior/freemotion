@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 
+import { assertFfmpeg } from '../ffmpeg.js';
 import type { MemoryMonitor } from '../memory.js';
 
 import { FrameDecoder } from './frame-decoder.js';
@@ -62,6 +63,8 @@ export class FrameService {
   /** Requests waiting for a decoder to become idle. */
   private waiting: (() => void)[] = [];
   private readonly inflight = new Map<string, Promise<FrameResult>>();
+  /** Checked with the first video, since a render without any may not need ffmpeg. */
+  private ffmpegCheck: Promise<void> | undefined;
   private isClosed = false;
 
   constructor(options: FrameServiceOptions) {
@@ -84,6 +87,8 @@ export class FrameService {
       throw new Error('freemotion: FrameService is closed.');
     }
 
+    this.ffmpegCheck ??= assertFfmpeg(this.ffmpeg);
+    await this.ffmpegCheck;
     const info = await probeMedia(src, this.ffmpeg);
 
     if (this.isClosed) {

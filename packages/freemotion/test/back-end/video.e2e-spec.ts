@@ -348,6 +348,18 @@ describe('<Video> render mode e2e', () => {
     expect(existsSync(output)).toBe(false);
   });
 
+  it('explains an ffmpeg that does not work, also in a still', async () => {
+    const output = join(OUT, 'BrokenFfmpeg.png');
+    const { code, stderr } = await run(
+      ['render', 'SingleVideo', '--entry', 'src/video.tsx', '--frame', '0', '--ffmpeg', process.execPath, '-o', output],
+      FIXTURE,
+    );
+    expect(code).toBe(1);
+    expect(stderr).toContain('ffmpeg does not work');
+    expect(stderr).toContain('npm install ffmpeg-static');
+    expect(existsSync(output)).toBe(false);
+  });
+
   it('accepts --video-cache-mb flag and renders correctly with minimum cache', async () => {
     const output = join(OUT, 'cached.mp4');
     const { code } = await run(['render', 'SingleVideo', '--entry', 'src/video.tsx', '--video-cache-mb', '1', '-o', output], FIXTURE);

@@ -1,12 +1,13 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn, type ExecFileException } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { availableParallelism } from 'node:os';
 import { extname, join } from 'node:path';
+import { promisify } from 'node:util';
 
 
 export type VideoFormat = 'mp4' | 'webm' | 'mov' | 'gif';
-/** `png` is a still, `svg` an animated vector file; neither needs ffmpeg. */
+/** `png` is a still, `svg` an animated vector file; they only need ffmpeg to read a `<Video>`. */
 export type OutputFormat = VideoFormat | 'png' | 'svg';
 
 export const OUTPUT_FORMATS: readonly OutputFormat[] = ['mp4', 'webm', 'mov', 'gif', 'png', 'svg'];
@@ -202,25 +203,36 @@ export function resolveFfmpeg(root: string, explicit?: string): string {
   return 'ffmpeg';
 }
 
-/** Fails with install instructions when ffmpeg can't be started. */
+const HOW_TO_GET_FFMPEG = `freemotion needs ffmpeg to read and write videos. Either:
+  add it to the project:  npm install ffmpeg-static  (with pnpm, also run: pnpm approve-builds)
+  or install it system-wide:
+    macOS:   brew install ffmpeg
+    Ubuntu:  sudo apt install ffmpeg
+    Windows: winget install ffmpeg
+or point to a binary with --ffmpeg <path> or the FREEMOTION_FFMPEG environment variable.`;
+
+/** Why `ffmpeg -version` failed: `code` is a name when the system could not start it, and a number when it ran. */
+function whyItFailed(binary: string, { code, signal, message, stderr }: ExecFileException): string {
+  if (code === 'ENOENT') {
+    return `ffmpeg was not found ("${binary}").`;
+  }
+  const problem = typeof code === 'string'
+    ? `could not start: ${message}`
+    : `ended with ${signal ?? `code ${code}`}: ${stderr?.trim() || 'no message'}`;
+  return `ffmpeg does not work ("${binary}"). It ${problem}\nThe file may be damaged, made for another system or not allowed to run.`;
+}
+
+/** Fails, saying how to get ffmpeg, unless the binary runs and is ffmpeg. */
 export async function assertFfmpeg(binary: string): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(binary, ['-version'], { stdio: 'ignore' });
-    child.on('error', (error: NodeJS.ErrnoException) => {
-      reject(error.code === 'ENOENT'
-        ? new Error([
-          `ffmpeg was not found ("${binary}"). freemotion needs it to encode videos. Either:`,
-          '  add it to the project:  npm install ffmpeg-static  (with pnpm, also run: pnpm approve-builds)',
-          '  or install it system-wide:',
-          '    macOS:   brew install ffmpeg',
-          '    Ubuntu:  sudo apt install ffmpeg',
-          '    Windows: winget install ffmpeg',
-          'or point to a binary with --ffmpeg <path> or the FREEMOTION_FFMPEG environment variable.',
-        ].join('\n'))
-        : error);
-    });
-    child.on('close', () => resolve());
-  });
+  let version: string;
+  try {
+    version = (await promisify(execFile)(binary, ['-version'])).stdout;
+  } catch (error) {
+    throw new Error(`${whyItFailed(binary, error as ExecFileException)}\n${HOW_TO_GET_FFMPEG}`, { cause: error });
+  }
+  if (!/^ffmpeg version/m.test(version)) {
+    throw new Error(`"${binary}" is not ffmpeg.\n${HOW_TO_GET_FFMPEG}`);
+  }
 }
 
 /** Runs ffmpeg to completion. `task` names what it was doing in the error message. */
