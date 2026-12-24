@@ -1,28 +1,11 @@
-import { spawn, type ChildProcess } from 'node:child_process';
 import { chromium, type Browser, type Page } from 'playwright-core';
 
-import { CLI, FIXTURE } from '../helpers.js';
+import { FIXTURE, startStudio, type Studio } from '../helpers.js';
 
-
-function startServer(): Promise<{ child: ChildProcess; url: string }> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [CLI, 'studio', '--port', '0'], { cwd: FIXTURE });
-    let output = '';
-    child.stdout!.on('data', (chunk: Buffer) => {
-      output += chunk;
-      const match = /running at (http:\/\/\S+)/.exec(output);
-      if (match) {
-        resolve({ child, url: match[1]! });
-      }
-    });
-    child.on('error', reject);
-    child.on('close', code => reject(new Error(`studio exited with code ${code}:\n${output}`)));
-  });
-}
 
 // The page is served by the studio's Vite server, like any other HTML file of the project.
 describe('scroll-driven playback', () => {
-  let server: Awaited<ReturnType<typeof startServer>>;
+  let studio: Studio;
   let browser: Browser;
   let page: Page;
   const errors: string[] = [];
@@ -31,17 +14,17 @@ describe('scroll-driven playback', () => {
   const scrollPageTo = (y: number) => page.evaluate(top => window.scrollTo(0, top), y);
 
   beforeAll(async () => {
-    server = await startServer();
+    studio = await startStudio(FIXTURE);
     browser = await chromium.launch();
     page = await browser.newPage({ viewport: { width: 800, height: 600 } });
     page.on('pageerror', error => errors.push(error.message));
-    await page.goto(`${server.url}scroll.html`);
+    await page.goto(`${studio.url}scroll.html`);
     await page.locator('[data-freemotion-stage]').first().waitFor();
   });
 
   afterAll(async () => {
     await browser?.close();
-    server?.child.kill();
+    await studio?.stop();
   });
 
   it('maps the page scroll through a ScrollPlayer section to frames', async () => {

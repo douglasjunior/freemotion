@@ -1,40 +1,21 @@
-import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer as createHttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { chromium, type Browser, type Page } from 'playwright-core';
 
-import { CLI, FIXTURE } from '../helpers.js';
+import { FIXTURE, startStudio, type Studio } from '../helpers.js';
 
-
-function startStudio(): Promise<{ child: ChildProcess; url: string; stdout: string }> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [CLI, 'studio', '--port', '0', '--no-open'], { cwd: FIXTURE });
-    let output = '';
-    child.stdout!.on('data', (chunk: Buffer) => {
-      output += chunk;
-      const runningMatch = /freemotion studio running at (http:\/\/\S+)/.exec(output);
-      const readyMatch = /Studio ready at (http:\/\/\S+)/.exec(output);
-      if (runningMatch && readyMatch) {
-        resolve({ child, url: runningMatch[1]!, stdout: output });
-      }
-    });
-    child.stderr!.on('data', (chunk: Buffer) => (output += chunk));
-    child.on('error', reject);
-    child.on('close', code => reject(new Error(`studio exited with code ${code}:\n${output}`)));
-  });
-}
 
 const stageBackground = (page: Page) =>
   page.locator('[data-freemotion-stage] > div').first().evaluate(el => getComputedStyle(el.firstElementChild ?? el).backgroundColor);
 
 describe('freemotion studio', () => {
-  let studio: Awaited<ReturnType<typeof startStudio>>;
+  let studio: Studio;
   let browser: Browser;
   let page: Page;
   const errors: string[] = [];
 
   beforeAll(async () => {
-    studio = await startStudio();
+    studio = await startStudio(FIXTURE);
     browser = await chromium.launch();
     page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
     page.on('pageerror', error => errors.push(error.message));
@@ -42,7 +23,7 @@ describe('freemotion studio', () => {
 
   afterAll(async () => {
     await browser?.close();
-    studio?.child.kill();
+    await studio?.stop();
   });
 
   it('lists every composition, grouped by folder', async () => {
@@ -97,8 +78,8 @@ describe('freemotion studio', () => {
   });
 
   it('emits the ready signal to stdout on startup', () => {
-    expect(studio.stdout).toMatch(/freemotion studio running at http:\/\/\S+/);
-    expect(studio.stdout).toMatch(/Studio ready at http:\/\/\S+/);
+    expect(studio.output).toMatch(/freemotion studio running at http:\/\/\S+/);
+    expect(studio.output).toMatch(/Studio ready at http:\/\/\S+/);
   });
 
   it('does not send X-Frame-Options or frame-ancestors headers on GET /', async () => {

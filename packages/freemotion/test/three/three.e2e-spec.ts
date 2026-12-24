@@ -1,9 +1,8 @@
-import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 
-import { centerPixel, CLI, psnr, referenceFrame, REPO, run } from '../helpers.js';
+import { centerPixel, psnr, referenceFrame, REPO, run, startStudio } from '../helpers.js';
 
 
 const fixture = join(REPO, 'test/fixtures/three');
@@ -90,22 +89,12 @@ it('waits for suspended content and reports scene errors', async () => {
 
 
 it('keeps the native canvas size inside the scaled studio player', async () => {
-  const child = spawn(process.execPath, [CLI, 'studio', '--port', '0', '--no-open'], { cwd: fixture });
+  const studio = await startStudio(fixture);
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   try {
-    const url = await new Promise<string>((resolve, reject) => {
-      let output = '';
-      child.stdout.on('data', (chunk: Buffer) => {
-        output += chunk.toString();
-        const match = /Studio ready at (http:\/\/\S+)/.exec(output);
-        if (match) resolve(match[1]!);
-      });
-      child.on('error', reject);
-      child.on('exit', code => reject(new Error(`Studio exited: ${code}`)));
-    });
     browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
     const page = await browser.newPage({ viewport: { width: 700, height: 600 } });
-    await page.goto(`${url}?composition=Cube`);
+    await page.goto(`${studio.url}?composition=Cube`);
     const canvas = page.locator('canvas');
     await canvas.waitFor();
     await page.locator('[data-freemotion-stage]').evaluate((stage) => {
@@ -127,6 +116,6 @@ it('keeps the native canvas size inside the scaled studio player', async () => {
     expect(dimensions.bounds.width / dimensions.bounds.height).toBeCloseTo(1);
   } finally {
     await browser?.close();
-    child.kill();
+    await studio.stop();
   }
 });

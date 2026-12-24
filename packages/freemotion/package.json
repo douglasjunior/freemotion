@@ -55,13 +55,13 @@
     "node": "^20.19.0 || >=22.12.0"
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/node/cli.js",
+    "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json",
     "ts": "tsc --noEmit && tsc -p tsconfig.projects.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "pnpm run build && pnpm --filter @free-motion/three run build && vitest run --config ./vitest.config.e2e.ts",
-    "prepack": "pnpm run build && cp ../../README.md README.md",
-    "postpack": "rm -f README.md"
+    "prepack": "pnpm run build && node -e \"fs.copyFileSync('../../README.md', 'README.md')\"",
+    "postpack": "node -e \"fs.rmSync('README.md', { force: true })\""
   },
   "peerDependencies": {
     "react": "^19.0.0",

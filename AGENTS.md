@@ -72,7 +72,7 @@ packages/three/               # @free-motion/three (ThreeCanvas)
 - Style is enforced by ESLint with `@stylistic` (no Prettier). Run `pnpm lint:fix` before committing.
 - `spring()` and `measureSpring()` return the same values as Remotion's.
 - Public API changes go together with the README (API table, examples) and tests.
-- Unit tests live next to the code as `*.spec.ts(x)` and run in Node; React output is checked with `renderToStaticMarkup`. Specs that run ffmpeg directly use `hasFfmpeg` from `test/ffmpeg.ts`. Anything that needs Chromium or the CLI belongs in `test/<area>/*.e2e-spec.ts`, which runs against `dist/`.
+- Unit tests live next to the code as `*.spec.ts(x)` and run in Node; React output is checked with `renderToStaticMarkup`. Specs that run ffmpeg directly use `hasFfmpeg` from `test/ffmpeg.ts`. Anything that needs Chromium or the CLI belongs in `test/<area>/*.e2e-spec.ts`, which runs against `dist/`. That suite runs on Linux, macOS and Windows, so it can't depend on Unix commands or paths.
 - Tests never wait for a fixed time (`sleep`, `waitForTimeout`, forced delays): wait for the condition with `waitFor`, `act`, `find*` or Playwright's locators.
 - Pull requests run only the tests they affect; pushes to `main` run all of them. `.github/scripts/select-tests.js` maps paths to e2e areas, and a path it does not list runs everything.
 - Error messages are written for the user of the CLI: say what is wrong and what to do.

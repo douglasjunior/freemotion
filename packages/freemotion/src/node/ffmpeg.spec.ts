@@ -2,7 +2,9 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { assertFfmpeg, ffmpegArgs, formatFromPath, resolveFfmpeg } from './ffmpeg.js';
+import { hasFfmpeg } from '../../test/ffmpeg.js';
+
+import { assertFfmpeg, ffmpegArgs, formatFromPath, resolveFfmpeg, runFfmpeg } from './ffmpeg.js';
 
 
 describe('formatFromPath', () => {
@@ -223,5 +225,16 @@ describe('resolveFfmpeg', () => {
 
   it('falls back to ffmpeg on PATH', () => {
     expect(resolveFfmpeg(project(false))).toBe('ffmpeg');
+  });
+});
+
+describe('runFfmpeg', () => {
+  it.skipIf(!hasFfmpeg)('says what failed and why', async () => {
+    await expect(runFfmpeg('ffmpeg', ['-i', 'missing.wav', 'out.wav'], 'mixing the audio'))
+      .rejects.toThrow(/ffmpeg failed mixing the audio \(code \d+\): .*missing\.wav/s);
+  });
+
+  it('says which binary could not start', async () => {
+    await expect(runFfmpeg('/nonexistent/ffmpeg-binary', [], 'mixing the audio')).rejects.toThrow(/could not start ffmpeg \("\/nonexistent\/ffmpeg-binary"\)/);
   });
 });

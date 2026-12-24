@@ -220,3 +220,22 @@ export async function assertFfmpeg(binary: string): Promise<void> {
     child.on('close', () => resolve());
   });
 }
+
+/** Runs ffmpeg to completion. `task` names what it was doing in the error message. */
+export function runFfmpeg(binary: string, args: readonly string[], task: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(binary, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk;
+    });
+    child.on('error', error => reject(new Error(`freemotion: could not start ffmpeg ("${binary}"): ${error.message}`)));
+    child.on('close', (code) => {
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(new Error(`freemotion: ffmpeg failed ${task} (code ${code}): ${stderr.trim()}`));
+      }
+    });
+  });
+}

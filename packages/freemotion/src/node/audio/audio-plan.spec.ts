@@ -444,5 +444,26 @@ describe('audio-plan', () => {
       expect(plan.passes[2]!.outputPath).toContain('mixed_audio.wav');
       expect(plan.passes[2]!.args.filter(a => a === '-i')).toHaveLength(2);
     });
+
+    it('fits every command in a Windows command line, even with the longest paths and every filter', async () => {
+      const folder = `C:\\${'f'.repeat(230)}`;
+      const assets = Array.from({ length: 200 }, (_, i): AudioAsset => ({
+        id: `asset_${i}`,
+        src: `${folder}\\sound_${i}.mp3`,
+        startFrame: i * 100,
+        trimBefore: 15,
+        trimAfter: 1000,
+        playbackRate: 3.3,
+        loop: true,
+        volumes: [[i * 100 + 5, 0], [i * 100 + 90, 1]],
+      }));
+
+      const plan = await planAudio({ assets, fps: 30, probe: mockProbe, tempDir: folder });
+
+      for (const pass of plan.passes) {
+        const commandLine = pass.args.map(arg => `"${arg}"`).join(' ');
+        expect(commandLine.length).toBeLessThan(32_000);
+      }
+    });
   });
 });

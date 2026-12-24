@@ -98,6 +98,32 @@ export function run(args: readonly string[], cwd: string, env: NodeJS.ProcessEnv
   });
 }
 
+export type Studio = { url: string; output: string; stop: () => Promise<void> };
+
+/** Starts the studio of a project and waits until it is ready. */
+export async function startStudio(cwd: string, { cli = CLI } = {}): Promise<Studio> {
+  const child = spawn(process.execPath, [cli, 'studio', '--port', '0', '--no-open'], { cwd });
+  const closed = new Promise(resolve => child.once('close', resolve));
+  let output = '';
+  const url = await new Promise<string>((resolve, reject) => {
+    child.stdout.on('data', (chunk: Buffer) => {
+      output += chunk;
+      const ready = /Studio ready at (http:\/\/\S+)/.exec(output);
+      if (ready) {
+        resolve(ready[1]!);
+      }
+    });
+    child.stderr.on('data', (chunk: Buffer) => (output += chunk));
+    child.on('error', reject);
+    child.on('close', code => reject(new Error(`The studio exited with code ${code}:\n${output}`)));
+  });
+  const stop = async () => {
+    child.kill();
+    await closed;
+  };
+  return { url, output, stop };
+}
+
 type Stream = { width: number; height: number; pix_fmt: string; nb_read_frames?: string; color_space?: string; codec_name: string };
 
 export function probe(file: string): Stream {
