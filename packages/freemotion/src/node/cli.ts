@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { constants, getPriority, setPriority } from 'node:os';
 import { relative } from 'node:path';
 
 import { HELP, parseCommand } from './args.js';
@@ -12,6 +13,18 @@ import { startStudio } from './studio.js';
 
 
 let isJsonProgress = false;
+
+/** Lets other programs go first, so that the machine stays responsive. The browser and ffmpeg inherit it. */
+function lowerPriority(): void {
+  const { PRIORITY_BELOW_NORMAL } = constants.priority;
+  try {
+    if (getPriority() < PRIORITY_BELOW_NORMAL) {
+      setPriority(PRIORITY_BELOW_NORMAL);
+    }
+  } catch {
+    // Some sandboxes don't allow it, and the render works without it.
+  }
+}
 
 async function main(argv: readonly string[]): Promise<void> {
   const progressIndex = argv.indexOf('--progress');
@@ -63,6 +76,7 @@ async function main(argv: readonly string[]): Promise<void> {
       if (isJson) {
         isJsonProgress = true;
       }
+      lowerPriority();
       await render({ ...command.options, log: createLogger({ quiet: command.quiet, json: isJson }) });
       return;
     }

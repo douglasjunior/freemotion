@@ -1,5 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 
+import { DECODING_THREADS, IMAGE_THREADS } from '../ffmpeg.js';
+
 import { sourceFrameIndex } from './frame-math.js';
 
 
@@ -17,6 +19,8 @@ export type FrameDecoderOptions = {
   readonly isVp9Alpha?: boolean;
   readonly spawn?: typeof spawn;
   readonly onFrame?: (frameIndex: number, buffer: Buffer) => void;
+  /** Called when it stops: after reading ahead of the last request, at the end of the video or on an error. */
+  readonly onIdle?: () => void;
 };
 
 type FrameWaiter = {
@@ -41,7 +45,6 @@ export class FrameDecoder {
   private accumulated = Buffer.alloc(0);
   private stderrOutput = '';
   private readonly pendingWaiters = new Map<number, FrameWaiter>();
-  private readonly decodedFrames = new Map<number, Buffer>();
 
   lastUsedAt: number;
 
@@ -55,6 +58,7 @@ export class FrameDecoder {
     this.startProcess();
   }
 
+  /** The next frame it decodes. The ones before it are only in the cache of whoever listens to `onFrame`. */
   get position(): number {
     return this.currentFrameIndex;
   }
@@ -71,8 +75,9 @@ export class FrameDecoder {
     return this.isExited;
   }
 
-  get pendingCount(): number {
-    return this.pendingWaiters.size;
+  /** It answered every request and read a few frames ahead, so closing it now wastes no work. */
+  get idle(): boolean {
+    return this.isPaused;
   }
 
   private startProcess(): void {
@@ -91,11 +96,13 @@ export class FrameDecoder {
       args.push('-c:v', 'libvpx-vp9');
     }
 
+    args.push('-threads', DECODING_THREADS);
+
     if (startTime > 0) {
       args.push('-ss', startTime.toFixed(6));
     }
 
-    args.push('-i', src, '-an', '-fps_mode', 'passthrough');
+    args.push('-i', src, '-an', '-fps_mode', 'passthrough', '-threads', IMAGE_THREADS);
 
     if (transparent) {
       args.push('-c:v', 'png', '-pix_fmt', 'rgba', '-f', 'image2pipe', '-');
@@ -140,6 +147,7 @@ export class FrameDecoder {
         : err;
       this.exitError = formattedErr;
       this.rejectAll(formattedErr);
+      this.options.onIdle?.();
     });
 
     child.on('close', (code: number | null) => {
@@ -150,6 +158,7 @@ export class FrameDecoder {
       if (this.pendingWaiters.size > 0 && !this.isClosed) {
         this.rejectAll(this.exitError);
       }
+      this.options.onIdle?.();
     });
   }
 
@@ -218,14 +227,6 @@ export class FrameDecoder {
 
   private emitFrame(buffer: Buffer): void {
     const frameIndex = this.currentFrameIndex++;
-    this.decodedFrames.set(frameIndex, buffer);
-    if (this.decodedFrames.size > 32) {
-      const oldest = this.decodedFrames.keys().next().value;
-      if (oldest !== undefined) {
-        this.decodedFrames.delete(oldest);
-      }
-    }
-
     this.options.onFrame?.(frameIndex, buffer);
 
     const waiter = this.pendingWaiters.get(frameIndex);
@@ -245,6 +246,7 @@ export class FrameDecoder {
       if (!this.isPaused) {
         this.isPaused = true;
         this.child.stdout.pause();
+        this.options.onIdle?.();
       }
     } else if (this.isPaused) {
       this.isPaused = false;
@@ -265,14 +267,10 @@ export class FrameDecoder {
       );
     }
 
-    if (frameIndex < this.startFrame) {
+    if (frameIndex < this.position) {
       return Promise.reject(
-        new Error(`freemotion: frame ${frameIndex} is prior to decoder startFrame ${this.startFrame}.`),
+        new Error(`freemotion: frame ${frameIndex} is behind the decoder, which is at frame ${this.position}.`),
       );
-    }
-
-    if (this.decodedFrames.has(frameIndex)) {
-      return Promise.resolve(this.decodedFrames.get(frameIndex)!);
     }
 
     this.maxRequestedFrame = Math.max(this.maxRequestedFrame, frameIndex);
@@ -304,7 +302,6 @@ export class FrameDecoder {
     this.child = null;
     this.accumulated = Buffer.alloc(0);
     this.chunks = [];
-    this.decodedFrames.clear();
 
     if (child && child.exitCode === null) {
       await new Promise<void>((resolve) => {

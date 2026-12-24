@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { EventEmitter, PassThrough } from 'node:stream';
 
 import { hasFfmpeg } from '../../../test/ffmpeg.js';
+import type { MemoryLevel } from '../memory.js';
 
 import { FrameService } from './frame-service.js';
 import * as probeModule from './probe.js';
@@ -28,6 +29,9 @@ function toRgb24(buffer: Buffer): Buffer {
   return res.stdout;
 }
 
+let memoryLevel: MemoryLevel = 'plenty';
+const memory = { getLevel: () => Promise.resolve(memoryLevel) };
+
 const JPEG_FRAME = Buffer.from([0xFF, 0xD8, 0x00, 0xFF, 0xD9]);
 
 function jpegFrames(count: number): Buffer {
@@ -49,7 +53,7 @@ function fakeFfmpeg(): ChildProcess {
 
 describe('FrameService', () => {
   const spawnFfmpeg = vi.fn(fakeFfmpeg);
-  const newService = () => new FrameService({ spawn: spawnFfmpeg as unknown as typeof spawn });
+  const newService = () => new FrameService({ memory, spawn: spawnFfmpeg as unknown as typeof spawn });
 
   beforeEach(() => {
     vi.spyOn(probeModule, 'probeMedia').mockResolvedValue({
@@ -119,6 +123,121 @@ describe('FrameService', () => {
   });
 });
 
+describe('the decoders FrameService keeps', () => {
+  /** An ffmpeg process that decodes only when the test says so. */
+  type ManualFfmpeg = ChildProcess & { readonly decode: (frames?: number) => void; readonly killed: boolean };
+
+  const processes: ManualFfmpeg[] = [];
+  const spawnManual = () => {
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      exitCode: null,
+      killed: false,
+      decode: (frames = 10) => void child.stdout.write(jpegFrames(frames)),
+      kill: () => {
+        child.killed = true;
+        return child.emit('close', null);
+      },
+    });
+    processes.push(child as unknown as ManualFfmpeg);
+    return child;
+  };
+  const running = () => processes.filter(({ killed }) => !killed).length;
+  const newService = () => new FrameService({ memory, spawn: spawnManual as unknown as typeof spawn });
+
+  /** Shows one video after another, as a composition with cuts does. */
+  const playInTurn = async (service: FrameService, videos: readonly string[]) => {
+    for (const src of videos) {
+      const frame = service.getFrame({ src, time: 0 });
+      const started = processes.length + 1;
+      await vi.waitFor(() => expect(processes).toHaveLength(started));
+      processes.at(-1)!.decode();
+      await frame;
+    }
+  };
+
+  beforeEach(() => {
+    processes.length = 0;
+    memoryLevel = 'plenty';
+    vi.spyOn(probeModule, 'probeMedia').mockResolvedValue({
+      width: 64, height: 64, fps: 30, duration: 10, start: 0, codec: 'h264', pixFmt: 'yuv420p', hasAlpha: false, hasAudio: false,
+    });
+  });
+
+  afterEach(() => {
+    memoryLevel = 'plenty';
+    vi.restoreAllMocks();
+  });
+
+  it('closes the ones used least recently as more videos are shown', async () => {
+    const service = newService();
+    await playInTurn(service, ['a.mp4', 'b.mp4', 'c.mp4', 'd.mp4', 'e.mp4', 'f.mp4']);
+
+    expect(processes.map(({ killed }) => killed)).toEqual([true, true, false, false, false, false]);
+    await service.close();
+  });
+
+  it('makes a video wait while all of them are busy', async () => {
+    const service = newService();
+    const videos = ['a.mp4', 'b.mp4', 'c.mp4', 'd.mp4', 'e.mp4'];
+    const frames = videos.map(src => service.getFrame({ src, time: 0 }));
+    await vi.waitFor(() => expect(processes).toHaveLength(4));
+
+    processes[0]!.decode();
+    await vi.waitFor(() => expect(processes).toHaveLength(5));
+    expect(running()).toBe(4);
+
+    processes.slice(1).forEach(({ decode }) => decode());
+    await expect(Promise.all(frames)).resolves.toHaveLength(5);
+    await service.close();
+  });
+
+  it('keeps a single one while memory is low', async () => {
+    const service = newService();
+    await playInTurn(service, ['a.mp4', 'b.mp4', 'c.mp4']);
+    expect(running()).toBe(3);
+
+    memoryLevel = 'low';
+    await playInTurn(service, ['d.mp4']);
+    expect(running()).toBe(1);
+    await service.close();
+  });
+
+  it('lets a decoder read a few frames ahead before another video takes its place', async () => {
+    memoryLevel = 'low';
+    const service = newService();
+    const first = service.getFrame({ src: 'a.mp4', time: 0 });
+    await vi.waitFor(() => expect(processes).toHaveLength(1));
+    processes[0]!.decode(1);
+    await first;
+
+    const second = service.getFrame({ src: 'b.mp4', time: 0 });
+    // Requests are attended in order, so once this one is answered the other had its chance to start.
+    await service.getFrame({ src: 'a.mp4', time: 0 });
+    expect(processes).toHaveLength(1);
+
+    processes[0]!.decode(8);
+    await vi.waitFor(() => expect(processes).toHaveLength(2));
+    expect(processes[0]!.killed).toBe(true);
+    processes[1]!.decode();
+    await second;
+    await service.close();
+  });
+
+  it('rejects the requests that are waiting when it closes', async () => {
+    const service = newService();
+    const frames = ['a.mp4', 'b.mp4', 'c.mp4', 'd.mp4', 'e.mp4'].map(src => service.getFrame({ src, time: 0 }));
+    await vi.waitFor(() => expect(processes).toHaveLength(4));
+
+    const waiting = expect(frames[4]).rejects.toThrow(/closed/);
+    const closing = service.close();
+    processes.forEach(({ decode }) => decode());
+    await waiting;
+    await closing;
+  });
+});
+
 describe.runIf(hasFfmpeg)('FrameService with real ffmpeg', () => {
   let tmpDir: string;
   let testVideoPath: string;
@@ -169,7 +288,7 @@ describe.runIf(hasFfmpeg)('FrameService with real ffmpeg', () => {
   });
 
   it('maps arbitrary composition time to correct frame on a 60 fps source', async () => {
-    const service = new FrameService();
+    const service = new FrameService({ memory });
 
     // Composition at 30 fps, frame 1 -> time = 1 / 30 s -> should be source frame 2
     const f1 = await service.getFrame({ src: testVideo60FpsPath, time: 1 / 30 });
@@ -193,7 +312,7 @@ describe.runIf(hasFfmpeg)('FrameService with real ffmpeg', () => {
       return spawn(args[0], args[1], args[2]);
     }) as unknown as typeof spawn;
 
-    const service = new FrameService({ spawn: trackingSpawn });
+    const service = new FrameService({ memory, spawn: trackingSpawn });
 
     // Frame 0 (time = 0)
     const f0 = await service.getFrame({ src: testVideoPath, time: 0 });
@@ -219,7 +338,7 @@ describe.runIf(hasFfmpeg)('FrameService with real ffmpeg', () => {
   });
 
   it('matches single-frame ffmpeg extraction pixel-for-pixel on multiple frames', async () => {
-    const service = new FrameService();
+    const service = new FrameService({ memory });
 
     for (const frame of [2, 5, 7, 10, 110]) {
       const time = frame / 30;

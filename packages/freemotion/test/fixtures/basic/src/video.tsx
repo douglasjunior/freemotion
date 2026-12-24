@@ -49,6 +49,15 @@ const VideoCuts = () => (
   </AbsoluteFill>
 );
 
+/** More videos on screen than decoders the renderer runs at once. */
+const VideoWall = () => (
+  <AbsoluteFill style={{ flexDirection: 'row' }}>
+    {['red', 'yellow', 'lime', 'cyan', 'blue', 'magenta'].map(color => (
+      <Video key={color} src={staticFile(`clips/wall_${color}.mp4`)} style={{ width: 16, height: 64 }} />
+    ))}
+  </AbsoluteFill>
+);
+
 const VideoAlphaWebm = () => (
   <AbsoluteFill style={{ backgroundColor: '#ff0000' }}>
     <Video
@@ -81,6 +90,7 @@ export default [
     defaultProps: { playbackRate: 1, trimBefore: 0 },
   }),
   defineComposition({ ...size, id: 'VideoCuts', component: VideoCuts, durationInFrames: 30 }),
+  defineComposition({ ...size, width: 96, id: 'VideoWall', component: VideoWall, durationInFrames: 30 }),
   defineComposition({ ...size, id: 'VideoAlphaWebm', component: VideoAlphaWebm, durationInFrames: 10 }),
   defineComposition({ ...size, id: 'VideoAlphaProRes', component: VideoAlphaProRes, durationInFrames: 10 }),
 ];

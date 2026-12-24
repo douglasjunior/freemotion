@@ -222,7 +222,7 @@ npx freemotion render --all                      # every composition, to out/
 --muted                     Mute all audio in the rendered video
 --silent-audio              Add a silent audio track when no audio is present (or when --muted)
 --overwrite                 Overwrite existing output files (default: true, use --no-overwrite to prevent)
---concurrency <n>           Browser tabs rendering in parallel (default: CPU cores - 2, up to 8)
+--concurrency <n>           Most browser tabs rendering in parallel; fewer when memory runs low (default: half the CPU cores, up to 8)
 --recycle-tabs <n>          Recreate each tab after n frames to bound memory (default: 1000; 0 disables)
 --timeout <ms>              Maximum wait time for delayRender holds in ms (default: 30000)
 --video-cache-mb <mb>       Memory limit for decoded video frames in MB (default: 512)
@@ -239,6 +239,17 @@ npx freemotion render --all                      # every composition, to out/
 ```
 
 </details>
+
+### Memory
+
+Rendering a video or a GIF adapts to the memory the machine has left, so a heavy composition takes longer instead of freezing the computer:
+
+- It starts with one browser tab and opens the others, up to `--concurrency`, only while there is memory to spare. When memory runs low it closes them, down to one, and waits before opening them again.
+- At most four videos are decoded at a time, and one when memory is low. A composition can show more: they take turns, and it takes longer.
+- ffmpeg uses a limited number of threads, since each one holds frames in memory.
+- If memory is still about to run out with a single tab, the render stops with an error. Close other programs or render at a smaller size with `--scale`.
+
+It keeps 15% of the memory free, up to 4 GB. On **WSL** that is a share of the memory of the Linux virtual machine, [half of what Windows has by default](https://learn.microsoft.com/windows/wsl/wsl-config#main-wsl-settings). If Windows itself runs out of memory while rendering, lower `memory` in `.wslconfig`.
 
 ### Machine-readable progress (`--progress json`)
 

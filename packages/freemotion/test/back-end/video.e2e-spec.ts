@@ -284,6 +284,19 @@ describe('<Video> render mode e2e', () => {
     expect(psnr(f15, ref15)).toBeGreaterThan(psnr(f15, refLeak) + 10);
   });
 
+  it('draws more videos at once than the decoders it runs', async () => {
+    const wall = { red: RED, yellow: [255, 255, 0], lime: [0, 255, 0], cyan: CYAN, blue: BLUE, magenta: [255, 0, 255] };
+    for (const color of Object.keys(wall)) {
+      execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=${color}:s=16x64:r=30:d=1`, '-pix_fmt', 'yuv420p', join(CLIPS_DIR, `wall_${color}.mp4`)]);
+    }
+
+    const output = join(OUT, 'wall.mp4');
+    const { code, stderr } = await run(['render', 'VideoWall', '--entry', 'src/video.tsx', '-o', output], FIXTURE);
+    expect(code, stderr).toBe(0);
+    expect(probe(output).nb_read_frames).toBe('30');
+    Object.values(wall).forEach((color, i) => expectColor(pixelAt(output, 29, i * 16 + 8, 32), color, 12));
+  });
+
   it.runIf(hasEncoder('libvpx-vp9'))('composites transparent WebM over a colored background', async () => {
     const outPng = join(OUT, 'alpha_webm.png');
     const { code } = await run(['render', 'VideoAlphaWebm', '--entry', 'src/video.tsx', '--frame', '0', '-o', outPng], FIXTURE);

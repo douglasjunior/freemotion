@@ -42,6 +42,10 @@ packages/freemotion/
 │       ├── audio/            # Audio collection, planning and mixing
 │       ├── progress.ts, gl.ts, bundle-cache.ts, public-dir.ts
 │       ├── ordered-frames.ts # Parallel capture, in-order consumption, bounded memory
+│       ├── memory.ts         # Reads the memory left on the machine and rates it
+│       ├── tab-pool.ts       # Browser tabs of a render: opens and closes them as memory allows
+│       ├── encoder.ts        # The ffmpeg that encodes the frames as they are drawn
+│       ├── gif.ts            # GIF encoding from the captured frames, in two passes
 │       ├── ffmpeg.ts         # Encoder arguments; finds ffmpeg (flag, env, project's ffmpeg-static, PATH)
 │       ├── browser.ts, studio.ts, init.ts, project.ts, paths.ts, logger.ts
 ├── templates/default/        # What `freemotion init` copies (`_gitignore` becomes `.gitignore`)
@@ -59,7 +63,7 @@ packages/three/               # @free-motion/three (ThreeCanvas)
 - **Everything derives from the frame.** Runtime code never keeps time on its own (no timers or CSS animations). The renderer draws frames in parallel tabs and in any order; the studio and the player jump to arbitrary frames.
 - **Rendering pipeline** (`src/node/render.ts`): Vite build to a temp dir with `render-page` as input, `renderHtmlPlugin` writes `index.html`, Vite preview serves it, each tab `mount()`s the composition and, per frame, `setFrame()` renders with `flushSync`, waits for fonts, holds, images and two animation frames, then the tab is captured through CDP `Page.captureScreenshot` with `optimizeForSpeed` (several times faster than `page.screenshot`, same pixels). `produceInOrder` feeds PNGs to ffmpeg in order.
 - **Video and audio.** A separate local frame server decodes video with ffmpeg, serves frames with CORS, and bounds decoded data with an LRU cache. Tabs collect audio assets and per-frame envelopes; the Node pipeline merges the observations, mixes tracks in batches with ffmpeg, and muxes audio with the video.
-- **Render resources.** The renderer recycles tabs after a configurable number of frames. Bundle builds are cached and project public assets are served without copying. `--gl` selects Chromium's WebGL backend; `swangle` supports headless software rendering.
+- **Render resources.** The machine must never run out of memory, whatever the composition: `MemoryMonitor` rates what is left, `TabPool` opens and closes tabs by it, `FrameService` limits the video decoders, and every ffmpeg runs with a bounded number of threads. Anything that grows with the length of a video or the number of assets needs a limit. The renderer recycles tabs after a configurable number of frames. Bundle builds are cached and project public assets are served without copying. `--gl` selects Chromium's WebGL backend; `swangle` supports headless software rendering.
 - **Three.** `useContextBridge` passes frame and playback contexts into the R3F reconciler. Environment and render holds are module state and cross reconcilers only when the runtime is shared. `ThreeCanvas` advances R3F from the composition frame and holds rendering during loading and drawing.
 - **Animated SVG** (`--format svg`): one tab, frames in order; after each `setFrame()` the page records the stage's DOM (`svg-recorder.ts`) and at the end builds the file (`svg-export.ts`): the markup inside a `<foreignObject>`, and every value that changed between frames as `@keyframes` stepping at the frame rate. Elements are written once per contiguous run of frames they are rendered in, and what is inside them starts with a negative `animation-delay`, because Chromium only starts animations once every ancestor is displayed. No ffmpeg.
 - **Errors must fail the render.** Render errors are caught through `onUncaughtError` in the render page; any `pageerror` in a tab also aborts.
