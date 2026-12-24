@@ -2,7 +2,9 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { assertFfmpeg, ffmpegArgs, filterGraphFileOption, formatFromPath, resolveFfmpeg } from './ffmpeg.js';
+import { hasFfmpeg } from '../../test/ffmpeg.js';
+
+import { assertFfmpeg, ffmpegArgs, formatFromPath, resolveFfmpeg, runFfmpeg } from './ffmpeg.js';
 
 
 describe('formatFromPath', () => {
@@ -226,30 +228,13 @@ describe('resolveFfmpeg', () => {
   });
 });
 
-describe('filterGraphFileOption', () => {
-  const version = (name: string, libavutil: string) => [
-    `ffmpeg version ${name} Copyright (c) 2000-2026 the FFmpeg developers`,
-    'configuration: --enable-gpl --enable-libx264',
-    `libavutil      ${libavutil} / ${libavutil}`,
-    'libavcodec     60. 31.102 / 60. 31.102',
-  ].join('\n');
-
-  it('uses -filter_complex_script before ffmpeg 7', () => {
-    expect(filterGraphFileOption(version('4.4.2-0ubuntu0.22.04.1', '56. 70.100'))).toBe('-filter_complex_script');
-    expect(filterGraphFileOption(version('6.1.1-3ubuntu5', '58. 29.100'))).toBe('-filter_complex_script');
+describe('runFfmpeg', () => {
+  it.skipIf(!hasFfmpeg)('says what failed and why', async () => {
+    await expect(runFfmpeg('ffmpeg', ['-i', 'missing.wav', 'out.wav'], 'mixing the audio'))
+      .rejects.toThrow(/ffmpeg failed mixing the audio \(code \d+\): .*missing\.wav/s);
   });
 
-  it('uses -/filter_complex from ffmpeg 7 on', () => {
-    expect(filterGraphFileOption(version('7.0', '59.  8.100'))).toBe('-/filter_complex');
-    expect(filterGraphFileOption(version('9.1', '61. 19.100'))).toBe('-/filter_complex');
-  });
-
-  it('recognizes git builds, which have no version number', () => {
-    expect(filterGraphFileOption(version('N-109000-g1234567', '57. 44.100'))).toBe('-filter_complex_script');
-    expect(filterGraphFileOption(version('2026-01-05-git-2892815c45-full_build-www.gyan.dev', '60. 20.100'))).toBe('-/filter_complex');
-  });
-
-  it('assumes a recent ffmpeg when the version is not recognized', () => {
-    expect(filterGraphFileOption('')).toBe('-/filter_complex');
+  it('says which binary could not start', async () => {
+    await expect(runFfmpeg('/nonexistent/ffmpeg-binary', [], 'mixing the audio')).rejects.toThrow(/could not start ffmpeg \("\/nonexistent\/ffmpeg-binary"\)/);
   });
 });

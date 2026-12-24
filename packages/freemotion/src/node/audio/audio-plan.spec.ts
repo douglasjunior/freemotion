@@ -111,7 +111,9 @@ describe('audio-plan', () => {
       expect(pass.args).toContain('-i');
       expect(pass.args).toContain('track.mp3');
 
-      const filterStr = pass.filterGraph!;
+      const filterIdx = pass.args.indexOf('-filter_complex');
+      expect(filterIdx).not.toBe(-1);
+      const filterStr = pass.args[filterIdx + 1]!;
 
       // adelay for frame 30 at 30 fps is 1000ms
       expect(filterStr).toContain('adelay=1000|1000');
@@ -149,7 +151,7 @@ describe('audio-plan', () => {
       });
 
       // With step=2, effectiveTo = min(60, 58 + 2) = 60 -> outputDuration = 60 / 30 = 2.0s
-      const filterStr = planWithStep.passes[0]!.filterGraph;
+      const filterStr = planWithStep.passes[0]!.args[planWithStep.passes[0]!.args.indexOf('-filter_complex') + 1]!;
       expect(filterStr).toContain('atrim=duration=2.000000');
 
       const planWithoutStep = await planAudio({
@@ -160,7 +162,7 @@ describe('audio-plan', () => {
         tempDir: '/tmp/test_audio',
       });
       // Without step, effectiveTo = min(60, 58 + 1) = 59 -> outputDuration = 59 / 30 = 1.966667s
-      const filterStrWithout = planWithoutStep.passes[0]!.filterGraph;
+      const filterStrWithout = planWithoutStep.passes[0]!.args[planWithoutStep.passes[0]!.args.indexOf('-filter_complex') + 1]!;
       expect(filterStrWithout).toContain('atrim=duration=1.966667');
     });
 
@@ -189,7 +191,8 @@ describe('audio-plan', () => {
       });
 
       const pass = plan.passes[0]!;
-      const filterStr = pass.filterGraph!;
+      const filterIdx = pass.args.indexOf('-filter_complex');
+      const filterStr = pass.args[filterIdx + 1]!;
 
       // 10 * 2 / 30 = 0.666667
       expect(filterStr).toContain('atrim=start=0.666667');
@@ -229,7 +232,8 @@ describe('audio-plan', () => {
       expect(pass.args).toContain('-f');
       expect(pass.args).toContain('f32le');
 
-      const filterStr = pass.filterGraph!;
+      const filterIdx = pass.args.indexOf('-filter_complex');
+      const filterStr = pass.args[filterIdx + 1]!;
       expect(filterStr).toContain('amultiply');
       expect(filterStr).toContain('pan=stereo|c0=c0|c1=c0');
     });
@@ -257,7 +261,8 @@ describe('audio-plan', () => {
       });
 
       const pass = plan.passes[0]!;
-      const filterStr = pass.filterGraph!;
+      const filterIdx = pass.args.indexOf('-filter_complex');
+      const filterStr = pass.args[filterIdx + 1]!;
 
       // Pre-volume chain MUST NOT have adelay
       const preVolLine = filterStr.split(';\n').find(l => l.includes('[pre_vol_0]'))!;
@@ -295,7 +300,8 @@ describe('audio-plan', () => {
       });
 
       const pass = plan.passes[0]!;
-      const filterStr = pass.filterGraph!;
+      const filterIdx = pass.args.indexOf('-filter_complex');
+      const filterStr = pass.args[filterIdx + 1]!;
 
       // The complete loop cycle (0.0s to 2.0s) MUST be fed to aloop,
       // and the modulo offset (1.0s) MUST be applied AFTER aloop so full cycles repeat correctly.
@@ -360,7 +366,8 @@ describe('audio-plan', () => {
       });
 
       const pass = plan.passes[0]!;
-      const filterStr = pass.filterGraph!;
+      const filterIdx = pass.args.indexOf('-filter_complex');
+      const filterStr = pass.args[filterIdx + 1]!;
 
       // 2.0s * 48000 sampleRate = 96000 samples
       expect(filterStr).toContain('aloop=loop=-1:size=96000');
@@ -396,7 +403,8 @@ describe('audio-plan', () => {
       });
 
       const pass = plan.passes[0]!;
-      const filterStr = pass.filterGraph!;
+      const filterIdx = pass.args.indexOf('-filter_complex');
+      const filterStr = pass.args[filterIdx + 1]!;
       expect(filterStr).toContain('amix=inputs=2:normalize=0:duration=longest');
     });
 
@@ -435,6 +443,27 @@ describe('audio-plan', () => {
       // Final combiner pass
       expect(plan.passes[2]!.outputPath).toContain('mixed_audio.wav');
       expect(plan.passes[2]!.args.filter(a => a === '-i')).toHaveLength(2);
+    });
+
+    it('fits every command in a Windows command line, even with the longest paths and every filter', async () => {
+      const folder = `C:\\${'f'.repeat(230)}`;
+      const assets = Array.from({ length: 200 }, (_, i): AudioAsset => ({
+        id: `asset_${i}`,
+        src: `${folder}\\sound_${i}.mp3`,
+        startFrame: i * 100,
+        trimBefore: 15,
+        trimAfter: 1000,
+        playbackRate: 3.3,
+        loop: true,
+        volumes: [[i * 100 + 5, 0], [i * 100 + 90, 1]],
+      }));
+
+      const plan = await planAudio({ assets, fps: 30, probe: mockProbe, tempDir: folder });
+
+      for (const pass of plan.passes) {
+        const commandLine = pass.args.map(arg => `"${arg}"`).join(' ');
+        expect(commandLine.length).toBeLessThan(32_000);
+      }
     });
   });
 });

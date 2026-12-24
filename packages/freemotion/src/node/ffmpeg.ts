@@ -200,14 +200,10 @@ export function resolveFfmpeg(root: string, explicit?: string): string {
   return 'ffmpeg';
 }
 
-/** What `ffmpeg -version` prints. Fails with install instructions when ffmpeg can't be started. */
-export function readFfmpegVersion(binary: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(binary, ['-version'], { stdio: ['ignore', 'pipe', 'ignore'] });
-    let output = '';
-    child.stdout.on('data', (chunk: Buffer) => {
-      output += chunk;
-    });
+/** Fails with install instructions when ffmpeg can't be started. */
+export async function assertFfmpeg(binary: string): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(binary, ['-version'], { stdio: 'ignore' });
     child.on('error', (error: NodeJS.ErrnoException) => {
       reject(error.code === 'ENOENT'
         ? new Error([
@@ -221,21 +217,25 @@ export function readFfmpegVersion(binary: string): Promise<string> {
         ].join('\n'))
         : error);
     });
-    child.on('close', () => resolve(output));
+    child.on('close', () => resolve());
   });
 }
 
-/** Fails with install instructions when ffmpeg can't be started. */
-export async function assertFfmpeg(binary: string): Promise<void> {
-  await readFfmpegVersion(binary);
-}
-
-/**
- * The option that reads a complex filtergraph from a file, given the output of `ffmpeg -version`.
- * ffmpeg 7.0 (libavutil 59) added `-/option <file>` and 9.0 removed `-filter_complex_script`. Going
- * by libavutil also works for git builds, which print a commit instead of a version number.
- */
-export function filterGraphFileOption(version: string): '-/filter_complex' | '-filter_complex_script' {
-  const libavutil = /^libavutil\s+(\d+)\./m.exec(version)?.[1];
-  return libavutil && Number(libavutil) < 59 ? '-filter_complex_script' : '-/filter_complex';
+/** Runs ffmpeg to completion. `task` names what it was doing in the error message. */
+export function runFfmpeg(binary: string, args: readonly string[], task: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(binary, ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk;
+    });
+    child.on('error', error => reject(new Error(`freemotion: could not start ffmpeg ("${binary}"): ${error.message}`)));
+    child.on('close', (code) => {
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(new Error(`freemotion: ffmpeg failed ${task} (code ${code}): ${stderr.trim()}`));
+      }
+    });
+  });
 }

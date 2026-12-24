@@ -5,6 +5,7 @@ import type { AudioAsset } from '../../shared/render-api.js';
 import { buildEnvelope, isConstantVolume } from './envelope.js';
 
 
+/** Assets mixed by one ffmpeg command. Also keeps it under the 32,767 characters of a Windows command line. */
 export const MAX_INPUTS_PER_PASS = 32;
 
 export type AudioProbeInfo = {
@@ -34,8 +35,6 @@ export type EnvelopeFile = {
 
 export type AudioPass = {
   readonly args: readonly string[];
-  /** The filters that mix the inputs. Not in `args`, because how to pass it depends on the ffmpeg version. */
-  readonly filterGraph?: string;
   readonly outputPath: string;
 };
 
@@ -73,18 +72,30 @@ export function buildAtempoFilters(rate: number): string[] {
 
 type PreparedAsset = {
   readonly asset: AudioAsset;
-  readonly effectiveFrom: number;
-  readonly effectiveTo: number;
   readonly outputTimeSec: number;
   readonly outputDurationSec: number;
   readonly sourceStartSec: number;
   readonly loopSamples?: number;
-  readonly loopOffsetSec?: number;
-  readonly isConstant: boolean;
+  readonly loopOffsetSec: number;
   readonly constantVolume: number;
-  readonly envelopeData?: Float32Array;
+  /** Set when the volume changes over time. */
   readonly envelopePath?: string;
 };
+
+/** Mixes the labeled streams into one, without lowering their volumes. */
+function mixFilter(labels: readonly string[], outputLabel: string): string {
+  return `${labels.join('')}amix=inputs=${labels.length}:normalize=0:duration=longest${outputLabel}`;
+}
+
+/** Cuts the stream, or fills it with silence, to last exactly `durationSec`. */
+function fitDurationFilter(label: string, durationSec: number, outputLabel: string): string {
+  const duration = durationSec.toFixed(6);
+  return `${label}atrim=duration=${duration},apad=whole_dur=${duration}${outputLabel}`;
+}
+
+function wavOutputArgs(codec: 'pcm_s16le' | 'pcm_f32le', sampleRate: number, outputPath: string): string[] {
+  return ['-c:a', codec, '-ar', String(sampleRate), '-ac', '2', '-f', 'wav', outputPath];
+}
 
 /**
  * Plans ffmpeg audio mixing passes and envelope files from collected AudioAssets.
@@ -166,11 +177,10 @@ export async function planAudio({
     }
 
     const volCheck = isConstantVolume(asset.volumes);
-    let envelopeData: Float32Array | undefined;
     let envelopePath: string | undefined;
 
     if (!volCheck.constant) {
-      envelopeData = buildEnvelope({
+      const data = buildEnvelope({
         volumes: asset.volumes,
         fromFrame: effectiveFrom,
         toFrame: effectiveTo,
@@ -178,21 +188,17 @@ export async function planAudio({
         sampleRate: 1000,
       });
       envelopePath = join(tempDir, `env_${asset.id}.f32`);
-      envelopeFiles.push({ path: envelopePath, data: envelopeData });
+      envelopeFiles.push({ path: envelopePath, data });
     }
 
     validAssets.push({
       asset,
-      effectiveFrom,
-      effectiveTo,
       outputTimeSec,
       outputDurationSec,
       sourceStartSec: Math.max(0, sourceStartSec),
       loopSamples,
       loopOffsetSec,
-      isConstant: volCheck.constant,
       constantVolume: volCheck.value,
-      envelopeData,
       envelopePath,
     });
   }
@@ -227,11 +233,7 @@ export async function planAudio({
         '-f', 'lavfi',
         '-i', `anullsrc=r=${sampleRate}:cl=stereo`,
         '-t', totalDurationSec.toFixed(6),
-        '-c:a', 'pcm_s16le',
-        '-ar', String(sampleRate),
-        '-ac', '2',
-        '-f', 'wav',
-        finalOutputPath,
+        ...wavOutputArgs('pcm_s16le', sampleRate, finalOutputPath),
       ],
       outputPath: finalOutputPath,
     };
@@ -245,224 +247,122 @@ export async function planAudio({
     };
   }
 
-  // Helper to build filter chain and arguments for a single pass
+  /**
+   * Mixes assets into one file whose time 0 is `startSec` of the composition. With `durationSec` the
+   * file is the final mix; without it, an intermediate one, in 32-bit float to not clip.
+   */
   const buildPass = (
     passAssets: readonly PreparedAsset[],
     outputPath: string,
-    isFinal: boolean,
-    timelineOffsetSec = 0,
-    enforceDurationSec?: number,
+    { startSec = 0, durationSec }: { readonly startSec?: number; readonly durationSec?: number },
   ): AudioPass => {
     const args: string[] = [];
     const filterLines: string[] = [];
-    let currentInputIdx = 0;
-    const outputLabels: string[] = [];
+    const assetLabels: string[] = [];
+    let inputCount = 0;
 
-    for (let i = 0; i < passAssets.length; i++) {
-      const item = passAssets[i]!;
-      const audioInputIdx = currentInputIdx++;
-      args.push('-i', item.asset.src);
+    passAssets.forEach((item, i) => {
+      const { asset } = item;
+      const audioInput = inputCount++;
+      args.push('-i', asset.src);
 
-      let envInputIdx = -1;
-      if (!item.isConstant && item.envelopePath) {
-        envInputIdx = currentInputIdx++;
-        args.push('-f', 'f32le', '-ar', '1000', '-ac', '1', '-i', item.envelopePath);
-      }
-
-      const filters: string[] = [];
+      // The part of the source to play. When it loops, `loopOffsetSec` is where in the loop it starts.
+      const trimEnd = asset.trimAfter === undefined ? '' : `:end=${(asset.trimAfter / fps).toFixed(6)}`;
+      const filters = [`atrim=start=${item.sourceStartSec.toFixed(6)}${trimEnd}`, 'asetpts=PTS-STARTPTS'];
       if (item.loopSamples !== undefined) {
-        // Loop mode:
-        // 1. Trim to the complete loop segment (from trimBefore to trimAfter)
-        const trimParts = [`start=${item.sourceStartSec.toFixed(6)}`];
-        if (item.asset.trimAfter !== undefined) {
-          trimParts.push(`end=${(item.asset.trimAfter / fps).toFixed(6)}`);
-        }
-        filters.push(`atrim=${trimParts.join(':')}`, 'asetpts=PTS-STARTPTS');
-
-        // 2. Loop the complete slice
         filters.push(`aloop=loop=-1:size=${item.loopSamples}`);
-
-        // 3. If offset within loop > 0, discard the initial slice of the looped stream
-        if (item.loopOffsetSec && item.loopOffsetSec > 1e-6) {
+        if (item.loopOffsetSec > 1e-6) {
           filters.push(`atrim=start=${item.loopOffsetSec.toFixed(6)}`, 'asetpts=PTS-STARTPTS');
         }
-      } else {
-        // Non-loop mode:
-        // 1. Source trim and pts reset
-        const trimParts = [`start=${item.sourceStartSec.toFixed(6)}`];
-        if (item.asset.trimAfter !== undefined) {
-          trimParts.push(`end=${(item.asset.trimAfter / fps).toFixed(6)}`);
-        }
-        filters.push(`atrim=${trimParts.join(':')}`, 'asetpts=PTS-STARTPTS');
       }
 
-      // Playback rate (atempo)
-      filters.push(...buildAtempoFilters(item.asset.playbackRate));
-
-      // Output duration trimming
-      filters.push(`atrim=duration=${item.outputDurationSec.toFixed(6)}`, 'asetpts=PTS-STARTPTS');
-
-      // 5. Volume
-      if (item.isConstant) {
-        filters.push(`volume=${item.constantVolume.toFixed(6)}`);
-        filters.push(`aformat=channel_layouts=stereo:sample_rates=${sampleRate}`);
-      } else {
-        filters.push(`aformat=channel_layouts=stereo:sample_rates=${sampleRate}`);
-      }
-
-      // 6. Delay within this pass
-      const delaySec = Math.max(0, item.outputTimeSec - timelineOffsetSec);
-      const delayMs = Math.round(delaySec * 1000);
-
-      if (item.isConstant) {
-        if (delayMs > 0) {
-          filters.push(`adelay=${delayMs}|${delayMs}`);
-        }
-        const outLabel = `a_${i}`;
-        filterLines.push(`[${audioInputIdx}:a]${filters.join(',')}[${outLabel}]`);
-        outputLabels.push(`[${outLabel}]`);
-      } else {
-        const preVolLabel = `pre_vol_${i}`;
-        const envLabel = `env_${i}`;
-        const outLabel = `a_${i}`;
-        filterLines.push(`[${audioInputIdx}:a]${filters.join(',')}[${preVolLabel}]`);
-        filterLines.push(
-          `[${envInputIdx}:a]aresample=${sampleRate},aformat=sample_fmts=fltp,pan=stereo|c0=c0|c1=c0[${envLabel}]`,
-        );
-        const postMulFilters = ['amultiply'];
-        if (delayMs > 0) {
-          postMulFilters.push(`adelay=${delayMs}|${delayMs}`);
-        }
-        filterLines.push(`[${preVolLabel}][${envLabel}]${postMulFilters.join(',')}[${outLabel}]`);
-        outputLabels.push(`[${outLabel}]`);
-      }
-    }
-
-    // 7. Mix inputs
-    let mixLabel: string;
-    if (outputLabels.length === 1) {
-      mixLabel = outputLabels[0]!;
-    } else {
-      mixLabel = '[mixed]';
-      filterLines.push(`${outputLabels.join('')}amix=inputs=${outputLabels.length}:normalize=0:duration=longest${mixLabel}`);
-    }
-
-    // 8. Final formatting and duration clamp
-    if (isFinal && enforceDurationSec !== undefined) {
-      const formattedDuration = enforceDurationSec.toFixed(6);
-      filterLines.push(
-        `${mixLabel}atrim=duration=${formattedDuration},apad=whole_dur=${formattedDuration}[out_final]`,
+      filters.push(
+        ...buildAtempoFilters(asset.playbackRate),
+        `atrim=duration=${item.outputDurationSec.toFixed(6)}`,
+        'asetpts=PTS-STARTPTS',
       );
-      mixLabel = '[out_final]';
+      if (item.envelopePath === undefined) {
+        filters.push(`volume=${item.constantVolume.toFixed(6)}`);
+      }
+      filters.push(`aformat=channel_layouts=stereo:sample_rates=${sampleRate}`);
+
+      const delayMs = Math.round(Math.max(0, item.outputTimeSec - startSec) * 1000);
+      const delayFilters = delayMs > 0 ? [`adelay=${delayMs}|${delayMs}`] : [];
+
+      const label = `[a_${i}]`;
+      if (item.envelopePath === undefined) {
+        filterLines.push(`[${audioInput}:a]${[...filters, ...delayFilters].join(',')}${label}`);
+      } else {
+        // The delay comes after the multiplication, so that the envelope starts together with the audio.
+        const envelopeInput = inputCount++;
+        args.push('-f', 'f32le', '-ar', '1000', '-ac', '1', '-i', item.envelopePath);
+        filterLines.push(
+          `[${audioInput}:a]${filters.join(',')}[pre_vol_${i}]`,
+          `[${envelopeInput}:a]aresample=${sampleRate},aformat=sample_fmts=fltp,pan=stereo|c0=c0|c1=c0[env_${i}]`,
+          `[pre_vol_${i}][env_${i}]${['amultiply', ...delayFilters].join(',')}${label}`,
+        );
+      }
+      assetLabels.push(label);
+    });
+
+    let outputLabel = assetLabels[0]!;
+    if (assetLabels.length > 1) {
+      outputLabel = '[mixed]';
+      filterLines.push(mixFilter(assetLabels, outputLabel));
+    }
+    if (durationSec !== undefined) {
+      filterLines.push(fitDurationFilter(outputLabel, durationSec, '[out_final]'));
+      outputLabel = '[out_final]';
     }
 
-    args.push('-map', mixLabel);
-    if (isFinal) {
-      args.push('-c:a', 'pcm_s16le', '-ar', String(sampleRate), '-ac', '2', '-f', 'wav', outputPath);
-    } else {
-      args.push('-c:a', 'pcm_f32le', '-ar', String(sampleRate), '-ac', '2', '-f', 'wav', outputPath);
-    }
-
-    return {
-      args,
-      filterGraph: filterLines.join(';\n'),
-      outputPath,
-    };
+    args.push(
+      '-filter_complex',
+      filterLines.join(';\n'),
+      '-map',
+      outputLabel,
+      ...wavOutputArgs(durationSec === undefined ? 'pcm_f32le' : 'pcm_s16le', sampleRate, outputPath),
+    );
+    return { args, outputPath };
   };
 
-  // Case 1: Single pass (assets <= MAX_INPUTS_PER_PASS)
-  if (validAssets.length <= MAX_INPUTS_PER_PASS) {
-    const singlePass = buildPass(
-      validAssets,
-      finalOutputPath,
-      true,
-      0,
-      totalDurationSec,
-    );
+  const plan = { envelopeFiles, outputPath: finalOutputPath, duration: totalDurationSec, warnings };
 
-    return {
-      passes: [singlePass],
-      envelopeFiles,
-      outputPath: finalOutputPath,
-      duration: totalDurationSec,
-      warnings,
-    };
+  if (validAssets.length <= MAX_INPUTS_PER_PASS) {
+    return { ...plan, passes: [buildPass(validAssets, finalOutputPath, { durationSec: totalDurationSec })] };
   }
 
-  // Case 2: Batch mixing (assets > MAX_INPUTS_PER_PASS)
-  const passes: AudioPass[] = [];
-  const batchOutputs: { readonly path: string; readonly startSec: number; readonly durationSec: number }[] = [];
+  // Too many assets for one command: mix them in batches, then mix the batches.
+  const batchPasses: AudioPass[] = [];
+  const combinerInputs: string[] = [];
+  const combinerFilterLines: string[] = [];
+  const batchLabels: string[] = [];
 
   for (let i = 0; i < validAssets.length; i += MAX_INPUTS_PER_PASS) {
-    const chunk = validAssets.slice(i, i + MAX_INPUTS_PER_PASS);
-    const batchIdx = Math.floor(i / MAX_INPUTS_PER_PASS);
+    const batch = validAssets.slice(i, i + MAX_INPUTS_PER_PASS);
+    const batchIdx = batchPasses.length;
     const batchPath = join(tempDir, `batch_${batchIdx}.wav`);
+    const startSec = batch[0]!.outputTimeSec; // The assets are sorted by start time.
+    batchPasses.push(buildPass(batch, batchPath, { startSec }));
 
-    const batchStartSec = Math.min(...chunk.map(a => a.outputTimeSec));
-    const batchEndSec = Math.max(...chunk.map(a => a.outputTimeSec + a.outputDurationSec));
-    const batchDurationSec = batchEndSec - batchStartSec;
-
-    const batchPass = buildPass(
-      chunk,
-      batchPath,
-      false,
-      batchStartSec,
-    );
-
-    passes.push(batchPass);
-    batchOutputs.push({
-      path: batchPath,
-      startSec: batchStartSec,
-      durationSec: batchDurationSec,
-    });
+    const delayMs = Math.round(startSec * 1000);
+    const label = `[b_${batchIdx}]`;
+    combinerInputs.push('-i', batchPath);
+    combinerFilterLines.push(`[${batchIdx}:a]${delayMs > 0 ? `adelay=${delayMs}|${delayMs}` : 'anull'}${label}`);
+    batchLabels.push(label);
   }
-
-  // Final combiner pass mixing all batch files
-  const combinerArgs: string[] = [];
-  const combinerFilterLines: string[] = [];
-  const combinerLabels: string[] = [];
-
-  for (let b = 0; b < batchOutputs.length; b++) {
-    const batch = batchOutputs[b]!;
-    combinerArgs.push('-i', batch.path);
-    const delayMs = Math.round(batch.startSec * 1000);
-    const delayedLabel = `b_${b}`;
-    if (delayMs > 0) {
-      combinerFilterLines.push(`[${b}:a]adelay=${delayMs}|${delayMs}[${delayedLabel}]`);
-    } else {
-      combinerFilterLines.push(`[${b}:a]anull[${delayedLabel}]`);
-    }
-    combinerLabels.push(`[${delayedLabel}]`);
-  }
-
-  let finalMixLabel: string;
-  if (combinerLabels.length === 1) {
-    finalMixLabel = combinerLabels[0]!;
-  } else {
-    finalMixLabel = '[mixed]';
-    combinerFilterLines.push(
-      `${combinerLabels.join('')}amix=inputs=${combinerLabels.length}:normalize=0:duration=longest${finalMixLabel}`,
-    );
-  }
-
-  const finalFormattedDuration = totalDurationSec.toFixed(6);
   combinerFilterLines.push(
-    `${finalMixLabel}atrim=duration=${finalFormattedDuration},apad=whole_dur=${finalFormattedDuration}[out_final]`,
+    mixFilter(batchLabels, '[mixed]'),
+    fitDurationFilter('[mixed]', totalDurationSec, '[out_final]'),
   );
 
-  combinerArgs.push('-map', '[out_final]', '-c:a', 'pcm_s16le', '-ar', String(sampleRate), '-ac', '2', '-f', 'wav', finalOutputPath);
-
-  passes.push({
-    args: combinerArgs,
-    filterGraph: combinerFilterLines.join(';\n'),
+  const combinerPass: AudioPass = {
+    args: [
+      ...combinerInputs,
+      '-filter_complex', combinerFilterLines.join(';\n'),
+      '-map', '[out_final]',
+      ...wavOutputArgs('pcm_s16le', sampleRate, finalOutputPath),
+    ],
     outputPath: finalOutputPath,
-  });
-
-  return {
-    passes,
-    envelopeFiles,
-    outputPath: finalOutputPath,
-    duration: totalDurationSec,
-    warnings,
   };
+  return { ...plan, passes: [...batchPasses, combinerPass] };
 }

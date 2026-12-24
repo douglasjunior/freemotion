@@ -29,8 +29,8 @@ describe('freemotion init', () => {
   });
 
   it('builds the scroll-driven page', () => {
-    // What `npm install` would do: put the package in the project's node_modules. Junctions are only
-    // for Windows, where a symbolic link would need administrator rights.
+    // What `npm install` would do: put the package in the project's node_modules. 'junction' is for
+    // Windows, where any other link needs administrator rights; the other systems ignore it.
     mkdirSync(join(PROJECT, 'node_modules'), { recursive: true });
     symlinkSync(REPO, join(PROJECT, 'node_modules/freemotion'), 'junction');
     execFileSync(process.execPath, [join(REPO, 'node_modules/vite/bin/vite.js'), 'build', 'page', '--logLevel', 'error'], { cwd: PROJECT });

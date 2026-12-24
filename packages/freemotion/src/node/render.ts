@@ -21,6 +21,7 @@ import {
   formatFromPath,
   isVideoFormat,
   resolveFfmpeg,
+  runFfmpeg,
   type AudioCodec,
   type Codec,
   type ContainerFormat,
@@ -140,26 +141,6 @@ async function moveFile(source: string, destination: string): Promise<void> {
       throw error;
     }
   }
-}
-
-function runFfmpeg(ffmpeg: string, args: readonly string[]): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    const proc = spawn(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', ...args], {
-      stdio: ['ignore', 'inherit', 'pipe'],
-    });
-    let stderr = '';
-    proc.stderr?.on('data', (chunk) => {
-      stderr += chunk;
-    });
-    proc.on('error', reject);
-    proc.on('close', (code) => {
-      if (code !== 0) {
-        reject(new Error(`freemotion: ffmpeg failed with code ${code}: ${stderr.trim()}`));
-      } else {
-        resolve();
-      }
-    });
-  });
 }
 
 export function resolveAssetSrc(src: string, publicDir: string): string {
@@ -453,7 +434,7 @@ async function renderVideo(session: Session, job: RenderJob, format: VideoFormat
           '-shortest',
           ...movFlags,
           job.output,
-        ]);
+        ], 'adding the audio track');
       } else {
         await moveFile(videoOutput, job.output);
       }
@@ -485,7 +466,7 @@ async function renderVideo(session: Session, job: RenderJob, format: VideoFormat
         ...audioArgs,
         ...movFlags,
         job.output,
-      ]);
+      ], 'adding the audio track');
     }
 
     return { id: job.id, output: job.output, format, frames: frames.length, seconds: (Date.now() - startedAt) / 1000 };
