@@ -7,7 +7,7 @@ import { CommandRefusal } from './commands.js';
 const PAGE = 'http://localhost:4000';
 
 const state: StudioState = {
-  compositionId: 'Intro', frame: 0, fps: 30, durationInFrames: 90, playing: false, loop: true, muted: false,
+  compositionId: 'Intro', frame: 0, fps: 30, durationInFrames: 90, playing: false, loop: true, muted: false, range: null,
 };
 
 describe('EmbedChannel', () => {
@@ -27,6 +27,7 @@ describe('EmbedChannel', () => {
     channel.attach({ compositions: [], run });
     post({ type: 'hello' });
     received();
+    run.mockClear();
   };
 
   beforeEach(() => {
@@ -66,10 +67,11 @@ describe('EmbedChannel', () => {
       expect(types()).toEqual(['ready']);
     });
 
-    it('answers every hello, as a page sends another after a reload', () => {
+    it('answers every hello, as a page sends another after a reload, and forgets what it was picking', () => {
       open();
       post({ type: 'hello' });
       expect(types()).toEqual(['ready']);
+      expect(run).toHaveBeenCalledWith({ type: 'cancel-pick' }, state);
     });
 
     it.each([
@@ -105,6 +107,12 @@ describe('EmbedChannel', () => {
       expect(received()).toEqual([{ type: 'state', ...state, muted: true }]);
       channel.setState({ ...state, muted: true, frame: 5 });
       expect(received()).toEqual([{ type: 'frame', compositionId: 'Intro', frame: 5, playing: false }]);
+    });
+
+    it('compares ranges by their frames, as a page can send back the one that it received', () => {
+      channel.setState({ ...state, range: { from: 1, to: 5 } });
+      channel.setState({ ...state, range: { from: 1, to: 5 } });
+      expect(types()).toEqual(['state']);
     });
 
     it('sends the frame 10 times per second while it plays, and always the one where it stops', () => {
@@ -190,6 +198,11 @@ describe('EmbedChannel', () => {
       expect(run).toHaveBeenCalledWith(expect.objectContaining({ type: 'play', from: 3 }), state);
     });
 
+    it.each([null, { from: 3, to: 9 }])('accepts the range %o', async (range) => {
+      expect(await answerTo({ type: 'set', range })).toMatchObject({ ok: true });
+      expect(run).toHaveBeenLastCalledWith(expect.objectContaining({ range }), state);
+    });
+
     it('says why it refuses a command', async () => {
       run.mockImplementation(() => {
         throw new CommandRefusal('unknown-composition', 'There is no composition "X".');
@@ -211,9 +224,19 @@ describe('EmbedChannel', () => {
       { type: 'select-composition' },
       { type: 'play', to: null },
       { type: 'set', loop: 'yes' },
+      { type: 'set', range: { from: 1 } },
+      { type: 'set', range: [1, 2] },
+      { type: 'pick', mode: 'circle' },
     ])('refuses %o', async (command) => {
       expect(await answerTo(command)).toMatchObject({ ok: false, reason: 'invalid' });
       expect(run).not.toHaveBeenCalled();
+    });
+
+    it('picks nothing while there is an error instead of a picture', async () => {
+      channel.setError('render', { message: 'x is undefined' });
+      received();
+      page.postMessage.mockClear();
+      expect(await answerTo({ type: 'pick', mode: 'point' })).toMatchObject({ ok: false, reason: 'unavailable' });
     });
 
     it('answers nothing without a request id', async () => {

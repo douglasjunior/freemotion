@@ -1,10 +1,12 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 
+import type { StudioRange } from '../embed/protocol.js';
 import type { AnyComposition } from '../runtime/composition.js';
 import type { SequenceTrack, TimelineEntry } from '../runtime/timeline-registry.js';
 
 import { font, ui } from './theme.js';
 import { layoutTimeline, type TimelineEntries, type TimelineLane } from './timeline-layout.js';
+import { useRangeDrag } from './timeline-range.js';
 import { watchTimeline } from './timeline-watch.js';
 
 
@@ -83,30 +85,52 @@ export type TimelineProps = {
   /** Called with the sequences of the composition, and again when they change. */
   readonly onDiscover: (entries: readonly TimelineEntry[]) => void;
   readonly onSelect: (entry: TimelineEntry) => void;
+  /** The part that is selected. */
+  readonly range: StudioRange | null;
+  /** Lets the person select a part. */
+  readonly onRange?: (range: StudioRange) => void;
 };
 
 /** The named sequences of a composition, in a lane per track. */
-export function Timeline({ composition, frame, onDiscover, onSelect }: TimelineProps) {
+export function Timeline({ composition, frame, range, onDiscover, onSelect, onRange }: TimelineProps) {
   const [entries, setEntries] = useState<TimelineEntries>({ discovered: [], late: [] });
   useEffect(() => watchTimeline(composition, (found) => {
     setEntries(found);
     onDiscover([...found.discovered, ...found.late]);
   }), [composition, onDiscover]);
   const lanes = useMemo(() => layoutTimeline(entries), [entries]);
-  if (lanes.length === 0) {
+  const duration = composition.durationInFrames;
+  const { track, draft, handlers } = useRangeDrag(duration, onRange);
+  if (lanes.length === 0 && !onRange) {
     return null;
   }
 
-  const duration = composition.durationInFrames;
+  const selected = draft ?? range;
   const labelWidth = lanes.some(({ track }) => track) ? LABEL_WIDTH : 0;
   return (
     <section
       aria-label="Sequences"
-      style={{ maxHeight: ROW_HEIGHT * 7, padding: '8px 16px', overflowY: 'auto', background: ui.panel, borderTop: `1px solid ${ui.line}` }}
+      {...handlers}
+      style={{ userSelect: onRange && 'none', maxHeight: ROW_HEIGHT * 7, padding: '8px 16px', overflowY: 'auto', background: ui.panel, borderTop: `1px solid ${ui.line}` }}
     >
-      <div style={{ position: 'relative' }}>
+      <div style={{ position: 'relative', minHeight: ROW_HEIGHT }}>
         <Lanes lanes={lanes} labelWidth={labelWidth} duration={duration} onSelect={onSelect} />
-        <div style={{ position: 'absolute', inset: `0 0 0 ${labelWidth}px`, pointerEvents: 'none' }}>
+        <div ref={track} style={{ position: 'absolute', inset: `0 0 0 ${labelWidth}px`, pointerEvents: 'none' }}>
+          {selected && (
+            <div
+              data-freemotion-range
+              style={{
+                position: 'absolute',
+                left: `${(selected.from / duration) * 100}%`,
+                width: `${((selected.to - selected.from) / duration) * 100}%`,
+                height: '100%',
+                boxSizing: 'border-box',
+                border: `1px solid ${ui.accent}`,
+                borderRadius: 4,
+                background: `${ui.accent}26`,
+              }}
+            />
+          )}
           <div style={{ position: 'absolute', left: `${(frame / duration) * 100}%`, height: '100%', borderLeft: `1px solid ${ui.accent}` }} />
         </div>
       </div>

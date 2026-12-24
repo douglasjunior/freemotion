@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 
 import { validateCompositions } from '../runtime/composition.js';
 import { setEnvironment } from '../runtime/environment.js';
-import { PROJECT_CHANGE_EVENT } from '../shared/project-change.js';
+import { PROJECT_CHANGE_EVENT } from '../shared/studio-events.js';
 
 import { startEmbed } from './embed/start.js';
 import type { HotImportMeta } from './hot.js';

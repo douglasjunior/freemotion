@@ -39,7 +39,7 @@ packages/freemotion/
 │   ├── embed/                # `freemotion/embed`: the page's side, one file without imports, and the types of the messages
 │   ├── shared/               # Used by the browser and by Node
 │   │   ├── render-api.ts     # Contract between render-page (browser) and render.ts (Node)
-│   │   └── audio-merge.ts, remote-url.ts, embed-options.ts, project-change.ts
+│   │   └── audio-merge.ts, remote-url.ts, embed-options.ts, studio-events.ts
 │   └── node/                 # The CLI (Node only)
 │       ├── cli.ts            # bin entry
 │       ├── args.ts           # Argument parsing and help texts

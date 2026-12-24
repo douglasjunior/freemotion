@@ -2,6 +2,7 @@
 // as it is, without a bundler, so it can only import types.
 import type {
   PageMessage,
+  PickMode,
   RefusalReason,
   StudioCommand,
   StudioCommandValues,
@@ -9,6 +10,8 @@ import type {
   StudioEvent,
   StudioMessage,
   StudioFrame,
+  StudioPick,
+  StudioRange,
   StudioSelection,
   StudioSnapshot,
   StudioState,
@@ -47,9 +50,16 @@ export type StudioConnection = {
    * `from` and `to` of a sequence play all of it. The browser may not allow sound before the person
    * uses the Studio: then it plays without it.
    */
-  readonly play: (range?: { readonly from?: number; readonly to?: number }) => Promise<{ readonly audioBlocked: boolean }>;
+  readonly play: (range?: Partial<StudioRange>) => Promise<{ readonly audioBlocked: boolean }>;
   readonly pause: () => Promise<void>;
-  readonly set: (options: { readonly loop?: boolean; readonly muted?: boolean }) => Promise<void>;
+  /** `range` highlights a part of the timeline, as dragging with Shift does. `null` clears it. */
+  readonly set: (options: { readonly loop?: boolean; readonly muted?: boolean; readonly range?: StudioRange | null }) => Promise<void>;
+  /**
+   * Pauses and waits for the person to click a point of the picture, or to drag over an area. It fails with
+   * the reason `cancelled` if they press Esc, or after `cancelPick` or another `pick`.
+   */
+  readonly pick: (mode: PickMode) => Promise<StudioPick>;
+  readonly cancelPick: () => Promise<void>;
   /** Gives the keyboard to the Studio. */
   readonly focus: () => Promise<void>;
   /** Stops listening to the Studio. */
@@ -65,6 +75,7 @@ export class StudioCommandError extends Error {
 }
 
 type Request = {
+  readonly command: StudioCommand['type'];
   readonly resolve: (value: never) => void;
   readonly reject: (error: StudioCommandError) => void;
 };
@@ -99,7 +110,7 @@ export function connectStudio(iframe: HTMLIFrameElement, options: ConnectStudioO
     }
     lastRequest += 1;
     const requestId = `${connectionId}-${lastRequest}`;
-    requests.set(requestId, { resolve, reject });
+    requests.set(requestId, { command: command.type, resolve, reject });
     post(command, requestId);
   });
 
@@ -167,8 +178,13 @@ export function connectStudio(iframe: HTMLIFrameElement, options: ConnectStudioO
     play: range => send<StudioCommandValues['play']>({ type: 'play', ...range }),
     pause: () => send({ type: 'pause' }),
     set: changes => send({ type: 'set', ...changes }),
+    pick: mode => send<StudioCommandValues['pick']>({ type: 'pick', mode }),
+    cancelPick: () => send({ type: 'cancel-pick' }),
     focus: () => send({ type: 'focus' }),
     close: () => {
+      if ([...requests.values()].some(({ command }) => command === 'pick')) {
+        post({ type: 'cancel-pick' });
+      }
       window.removeEventListener('message', onMessage);
       iframe.removeEventListener('load', connect);
       disconnect();

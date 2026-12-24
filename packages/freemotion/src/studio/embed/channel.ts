@@ -5,6 +5,7 @@ import type {
   StudioEvent,
   StudioFrame,
   StudioMessage,
+  StudioRange,
   StudioSequence,
   StudioState,
   StudioTimeline,
@@ -37,8 +38,10 @@ function isForStudio(data: unknown): data is IncomingMessage {
     && ['undefined', 'string', 'number'].includes(typeof message.requestId);
 }
 
+const isSameRange = (a: StudioRange | null, b: StudioRange | null) => a?.from === b?.from && a?.to === b?.to;
+
 const isSameState = (a: StudioState, b: StudioState) =>
-  a.compositionId === b.compositionId && a.playing === b.playing && a.loop === b.loop && a.muted === b.muted;
+  a.compositionId === b.compositionId && a.playing === b.playing && a.loop === b.loop && a.muted === b.muted && isSameRange(a.range, b.range);
 
 /** Talks to the page that shows the Studio in an iframe. It says nothing until the page says hello. */
 export class EmbedChannel {
@@ -109,6 +112,10 @@ export class EmbedChannel {
       this.pageOrigin = origin;
       this.isAnnounced = false;
       this.announce();
+      // Nobody waits any more for what the page asked before.
+      if (this.state) {
+        this.studio?.run({ type: 'cancel-pick' }, this.state);
+      }
     } else if (origin === this.pageOrigin) {
       void this.answer(data);
     }
@@ -151,6 +158,9 @@ export class EmbedChannel {
   private run(command: StudioCommand): unknown {
     if (!this.studio || !this.state) {
       throw new CommandRefusal('unavailable', this.error?.message ?? 'The project has no compositions.');
+    }
+    if (command.type === 'pick' && this.error) {
+      throw new CommandRefusal('unavailable', `There is no picture: ${this.error.message}`);
     }
     switch (command.type) {
       case 'get-state':

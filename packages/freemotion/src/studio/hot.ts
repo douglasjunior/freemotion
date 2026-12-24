@@ -5,6 +5,7 @@
 export type HotImportMeta = ImportMeta & {
   readonly hot?: {
     readonly on: <Payload = unknown>(event: string, listener: (payload: Payload) => void) => void;
+    readonly send: (event: string, payload: unknown) => void;
     readonly off: <Payload = unknown>(event: string, listener: (payload: Payload) => void) => void;
   };
 };

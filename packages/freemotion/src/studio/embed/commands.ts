@@ -13,6 +13,11 @@ type Check = (value: unknown) => boolean;
 const isFrame: Check = Number.isInteger;
 const isString: Check = value => typeof value === 'string';
 const isBoolean: Check = value => typeof value === 'boolean';
+const isRange: Check = (value) => {
+  const { from, to } = (value ?? {}) as Record<string, unknown>;
+  return value === null || (isFrame(from) && isFrame(to));
+};
+const isPickMode: Check = value => value === 'point' || value === 'area';
 const optional = (check: Check): Check => value => value === undefined || check(value);
 
 /** The fields of each command. */
@@ -23,8 +28,10 @@ const FIELDS: { readonly [Type in StudioCommand['type']]: Record<Exclude<keyof E
   'select-composition': { compositionId: isString, frame: optional(isFrame) },
   play: { from: optional(isFrame), to: optional(isFrame) },
   pause: {},
-  set: { loop: optional(isBoolean), muted: optional(isBoolean) },
+  set: { loop: optional(isBoolean), muted: optional(isBoolean), range: optional(isRange) },
   focus: {},
+  pick: { mode: isPickMode },
+  'cancel-pick': {},
 };
 
 export const COMMANDS = Object.keys(FIELDS) as StudioCommand['type'][];

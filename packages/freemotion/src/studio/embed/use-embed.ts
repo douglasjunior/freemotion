@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
 
-import type { StudioState } from '../../embed/protocol.js';
+import type { PickMode, StudioPick, StudioRange, StudioState } from '../../embed/protocol.js';
 import type { AnyComposition } from '../../runtime/composition.js';
 
 import { isAudioBlocked } from './audio-permission.js';
@@ -16,7 +16,20 @@ export type StudioControls = {
   readonly pause: () => void;
   readonly setLoop: (loop: boolean) => void;
   readonly setMuted: (muted: boolean) => void;
+  readonly setRange: (range: StudioRange | null) => void;
+  readonly pick: (mode: PickMode) => Promise<StudioPick>;
+  readonly cancelPick: () => void;
 };
+
+/** The frames of a range that the composition has. */
+function partOf({ durationInFrames }: StudioState, range: StudioRange): StudioRange {
+  const from = Math.max(0, range.from);
+  const to = Math.min(range.to, durationInFrames);
+  if (from >= to) {
+    throw new CommandRefusal('invalid', 'There are no frames between "from" and "to".');
+  }
+  return { from, to };
+}
 
 function runAction(action: StudioAction, compositions: readonly AnyComposition[], state: StudioState, controls: StudioControls): unknown {
   const find = (id: string) => {
@@ -33,22 +46,28 @@ function runAction(action: StudioAction, compositions: readonly AnyComposition[]
     case 'select-composition':
       return controls.show(find(action.compositionId), action.frame ?? state.frame);
     case 'play': {
-      const from = Math.max(0, action.from ?? state.frame);
-      const to = action.to === undefined ? undefined : Math.min(action.to, state.durationInFrames);
-      if (from >= (to ?? state.durationInFrames)) {
-        throw new CommandRefusal('invalid', 'There are no frames to play between "from" and "to".');
-      }
-      controls.play({ from, to });
+      const { from, to } = partOf(state, { from: action.from ?? state.frame, to: action.to ?? state.durationInFrames });
+      controls.play({ from, to: action.to === undefined ? undefined : to });
       return state.muted ? { audioBlocked: false } : isAudioBlocked().then(audioBlocked => ({ audioBlocked }));
     }
     case 'pause':
       return controls.pause();
-    case 'set':
+    case 'set': {
+      const range = action.range && partOf(state, action.range);
       if (action.loop !== undefined) controls.setLoop(action.loop);
       if (action.muted !== undefined) controls.setMuted(action.muted);
+      if (range !== undefined) controls.setRange(range);
       return undefined;
+    }
     case 'focus':
       return window.focus();
+    case 'pick':
+      // The person is about to use the Studio, and Esc only cancels if it has the keyboard.
+      window.focus();
+      controls.pause();
+      return controls.pick(action.mode);
+    case 'cancel-pick':
+      return controls.cancelPick();
   }
 }
 

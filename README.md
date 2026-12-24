@@ -216,7 +216,7 @@ Commands work from `onReady` on, and give a promise.
 | Handler | When it is called |
 |---|---|
 | `onReady(snapshot)` | The studio connected, or reloaded because the list of compositions changed. It has the compositions, the state, the timeline and the error, if there is one. |
-| `onState(state)` | The composition, `playing`, `loop` or `muted` changed. |
+| `onState(state)` | The composition, `playing`, `loop`, `muted` or `range` changed. The person selects a `range` by dragging over the timeline with <kbd>Shift</kbd>, and clears it with <kbd>Esc</kbd>. |
 | `onFrame({ compositionId, frame, playing })` | The frame changed: up to 10 times per second during playback, and always for the frame where it stops. |
 | `onTimeline({ compositionId, sequences })` | The studio found the named sequences, or they changed. Each has a `name`, a `track`, and goes from `from` to the frame before `to`. |
 | `onSelect({ compositionId, sequence })` | Someone clicked a sequence of the timeline. |
@@ -228,19 +228,21 @@ Commands work from `onReady` on, and give a promise.
 | `selectComposition(compositionId, frame?)` | Pauses and shows a composition. |
 | `play({ from?, to? }?)` | Plays, or only until the frame before `to`. Gives `{ audioBlocked }`: browsers may not allow sound before the person uses the studio, and then it plays without it. |
 | `pause()` | Pauses. |
-| `set({ loop?, muted? })` | Changes the options. |
+| `set({ loop?, muted?, range? })` | Changes the options. `range: { from, to }` highlights a part of the timeline, and `null` clears it. |
+| `pick('point' \| 'area')` | Pauses, gives the keyboard to the studio and waits for the person to click or drag over the picture. Gives `{ compositionId, frame, x, y }`, and `width` and `height` for an area, from 0 to 1 of the picture. |
+| `cancelPick()` | Stops waiting. <kbd>Esc</kbd> does it too, and the `pick` fails with `cancelled`. |
 | `getState()`, `getTimeline()` | Give what `onState` and `onTimeline` receive. |
 | `focus()` | Gives the keyboard to the studio. |
 | `close()` | Stops listening to the studio. |
 
-A command that can't be done fails with a `StudioCommandError`, whose `reason` is `unknown-composition`, `invalid`, `unavailable` (the project has no compositions or does not load), `unsupported` or `disconnected`.
+A command that can't be done fails with a `StudioCommandError`, whose `reason` is `unknown-composition`, `invalid`, `cancelled`, `unavailable` (the project has no compositions or does not load), `unsupported` or `disconnected`.
 
 <details>
 <summary><b>The messages behind it</b></summary>
 
 `freemotion/embed` wraps `postMessage`, and its types describe every message (`StudioMessage` and `PageMessage`):
 
-- The page sends `{ target: 'freemotion-studio', version: 1, type, requestId?, ... }`. The first one is `hello`, again every time the iframe loads. The others are the commands: `seek`, `select-composition`, `play`, `pause`, `set`, `get-state`, `get-timeline` and `focus`.
+- The page sends `{ target: 'freemotion-studio', version: 1, type, requestId?, ... }`. The first one is `hello`, again every time the iframe loads. The others are the commands: `seek`, `select-composition`, `play`, `pause`, `set`, `pick`, `cancel-pick`, `get-state`, `get-timeline` and `focus`.
 - The studio sends `{ source: 'freemotion-studio', version: 1, type, ... }`: `ready`, `state`, `frame`, `timeline`, `select`, `error`, and a `result` for each command with a `requestId`.
 
 The studio only listens to the page around it, if its origin is one of `--embed-origin`, and says nothing before its `hello`. Without `--embed-origin` it neither listens nor sends anything.

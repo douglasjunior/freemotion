@@ -6,13 +6,14 @@ import {
   mergeConfig,
   normalizePath,
   searchForWorkspaceRoot,
+  type DevEnvironment,
   type InlineConfig,
   type Plugin,
   type PluginOption,
 } from 'vite';
 
 import { EMBED_OPTIONS_ID, type EmbedOptions } from '../shared/embed-options.js';
-import { PROJECT_CHANGE_EVENT } from '../shared/project-change.js';
+import { BROKEN_FILES_EVENT, CHECK_FILES_EVENT, PROJECT_CHANGE_EVENT } from '../shared/studio-events.js';
 
 import { packageVersion, PACKAGE_ROOT, RUNTIME_ENTRY, STUDIO_ENTRY } from './paths.js';
 
@@ -60,6 +61,16 @@ export function threeOptimizeDeps(root: string, resolve: (name: string) => strin
   return ['@free-motion/three > three', '@free-motion/three > @react-three/fiber'];
 }
 
+async function isUsedAndBroken(environment: DevEnvironment, file: string): Promise<boolean> {
+  const modules = [...environment.moduleGraph.getModulesByFile(file) ?? []].filter(({ importers }) => importers.size > 0);
+  try {
+    await Promise.all(modules.map(({ url }) => environment.transformRequest(url)));
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 /**
  * Wires a project into freemotion: `virtual:freemotion/entry` points at the project's entry file,
  * `freemotion` resolves to the same runtime the studio uses (one React context, one render-hold
@@ -90,13 +101,17 @@ export function freemotionPlugin(entry: string, embedOrigins: readonly string[] 
     resolveId(id) {
       return id === ENTRY_MODULE ? entry : undefined;
     },
-    // Vite says nothing when it changes a file that never loaded, such as one that had a syntax error from the start.
     hotUpdate() {
       if (this.environment.name === 'client') {
         this.environment.hot.send({ type: 'custom', event: PROJECT_CHANGE_EVENT });
       }
     },
     configureServer(server) {
+      const { client } = server.environments;
+      client.hot.on(CHECK_FILES_EVENT, async (files: readonly string[], sender) => {
+        const isBroken = await Promise.all(files.map(file => isUsedAndBroken(client, file)));
+        sender.send(BROKEN_FILES_EVENT, files.filter((_, i) => isBroken[i]));
+      });
       server.middlewares.use(async (req, res, next) => {
         const path = req.url?.split('?')[0];
         if (req.method !== 'GET' || (path !== '/' && path !== '/index.html')) {

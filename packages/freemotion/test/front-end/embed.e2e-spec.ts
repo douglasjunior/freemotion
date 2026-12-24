@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { chromium, type Browser, type FrameLocator, type Page } from 'playwright-core';
 
-import type { connectStudio, StudioConnection, StudioError, StudioFrame, StudioSelection, StudioSnapshot, StudioState, StudioTimeline } from '../../src/embed/index.js';
+import type { connectStudio, PickMode, StudioConnection, StudioError, StudioFrame, StudioPick, StudioSelection, StudioSnapshot, StudioState, StudioTimeline } from '../../src/embed/index.js';
 import { FIXTURE, REPO, startStudio, type Studio } from '../helpers.js';
 
 
@@ -12,6 +12,7 @@ const CLIENT = join(REPO, 'dist/embed/index.js');
 const PROJECT = join(REPO, 'test/.tmp/embed-e2e');
 const ENTRY = join(PROJECT, 'src/compositions.tsx');
 const OTHER = join(PROJECT, 'src/shot-mix.tsx');
+const TIMELINE = join(PROJECT, 'src/timeline.tsx');
 const ENDING = join(PROJECT, 'src/timeline-ending.tsx');
 
 type Received = {
@@ -98,7 +99,7 @@ describe('a page that embeds the studio', () => {
   });
 
   beforeEach(async () => {
-    page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+    page = await browser.newPage({ viewport: { width: 1100, height: 800 }, hasTouch: true });
   });
 
   afterEach(async () => {
@@ -137,8 +138,12 @@ describe('a page that embeds the studio', () => {
     });
 
     it('runs commands in order, without waiting for each one', async () => {
-      await page.evaluate(() => Promise.all([window.studio.selectComposition('Colors'), window.studio.seek(3), window.studio.play()]));
-      const { compositionId, frame, playing } = await page.evaluate(() => window.studio.getState());
+      const { compositionId, frame, playing } = await page.evaluate(() => {
+        void window.studio.selectComposition('Colors');
+        void window.studio.seek(3);
+        void window.studio.play();
+        return window.studio.getState();
+      });
       expect({ compositionId, playing }).toEqual({ compositionId: 'Colors', playing: true });
       expect(frame).toBeGreaterThanOrEqual(3);
     });
@@ -192,7 +197,7 @@ describe('a page that embeds the studio', () => {
         which === 'composition' ? window.studio.selectComposition('Missing') : window.studio.play({ from: 10, to: 10 })
       ).then(() => null, error => [error.name, error.reason, error.message]), command);
       expect(await refusal('composition')).toEqual(['StudioCommandError', 'unknown-composition', 'There is no composition "Missing".']);
-      expect(await refusal('range')).toEqual(['StudioCommandError', 'invalid', 'There are no frames to play between "from" and "to".']);
+      expect(await refusal('range')).toEqual(['StudioCommandError', 'invalid', 'There are no frames between "from" and "to".']);
     });
 
     it('leaves the keyboard to the page until someone clicks the studio or the page gives it', async () => {
@@ -210,6 +215,150 @@ describe('a page that embeds the studio', () => {
       await inside.locator('main').click();
       await page.keyboard.press('ArrowRight');
       await inside.getByText('frame 2 / 59').waitFor();
+    });
+
+    describe('range', () => {
+      const highlight = () => inside.locator('[data-freemotion-range]');
+
+      /** Drags over the timeline, from and to a part of the composition between 0 and 1. */
+      const drag = async (from: number, to: number) => {
+        const music = (await inside.getByRole('button', { name: 'Music' }).boundingBox())!; // It lasts as long as the composition.
+        const y = music.y + music.height / 2;
+        await page.mouse.move(music.x + music.width * from, y);
+        await page.mouse.down();
+        await page.mouse.move(music.x + music.width * to, y, { steps: 4 });
+        await page.mouse.up();
+      };
+
+      it('is selected by dragging with Shift, without moving the playhead', async () => {
+        await page.keyboard.down('Shift');
+        await drag(0.755, 0.255);
+        await page.keyboard.up('Shift');
+        await page.waitForFunction(() => window.received.state.at(-1)?.range);
+        expect(await last('state')).toMatchObject({ frame: 0, range: { from: 15, to: 46 } });
+        expect(await count('select')).toBe(0);
+
+        await page.keyboard.press('Escape');
+        await highlight().waitFor({ state: 'detached' });
+        await page.waitForFunction(() => window.received.state.at(-1)?.range === null);
+      });
+
+      it('is not selected when Esc is pressed before the end', async () => {
+        const music = (await inside.getByRole('button', { name: 'Music' }).boundingBox())!;
+        await inside.locator('main').click();
+        await page.keyboard.down('Shift');
+        await page.mouse.move(music.x + 10, music.y + 5);
+        await page.mouse.down();
+        await page.mouse.move(music.x + 300, music.y + 5);
+        await highlight().waitFor();
+        await page.keyboard.press('Escape');
+        await page.mouse.up();
+        await page.keyboard.up('Shift');
+        expect(await page.evaluate(() => window.studio.getState())).toMatchObject({ range: null });
+      });
+
+      it('is not selected without Shift', async () => {
+        await drag(0.2, 0.5);
+        expect(await page.evaluate(() => window.studio.getState())).toMatchObject({ range: null });
+      });
+
+      it('is shown and cleared by the page, and belongs to one composition', async () => {
+        await page.evaluate(() => window.studio.set({ range: { from: 30, to: 90 } }));
+        await highlight().waitFor();
+        expect(await page.evaluate(() => window.studio.getState())).toMatchObject({ frame: 0, range: { from: 30, to: 60 } });
+
+        await page.evaluate(() => window.studio.set({ range: null }));
+        await highlight().waitFor({ state: 'detached' });
+
+        await page.evaluate(() => window.studio.set({ range: { from: 0, to: 5 } }));
+        await page.evaluate(() => window.studio.selectComposition('Colors'));
+        expect(await page.evaluate(() => window.studio.getState())).toMatchObject({ range: null });
+      });
+    });
+
+    describe('pick', () => {
+      const layer = () => inside.locator('[data-freemotion-pick]');
+
+      /** Asks for a point or an area, and gives what the page receives in the end. */
+      const pick = async (mode: PickMode) => {
+        const picked = page.evaluate(value => window.studio.pick(value).catch(error => error.reason), mode);
+        await layer().waitFor();
+        return { picked };
+      };
+      const positionOf = async (x: number, y: number) => {
+        const box = (await layer().boundingBox())!;
+        return [box.x + box.width * x, box.y + box.height * y] as const;
+      };
+
+      beforeEach(async () => {
+        await page.evaluate(() => window.studio.seek(3));
+      });
+
+      it('gives the point that is clicked, from 0 to 1, and the frame', async () => {
+        const { picked } = await pick('point');
+        await page.mouse.click(...await positionOf(0.25, 0.75));
+        const { x, y, ...rest } = await picked as StudioPick;
+        expect(rest).toEqual({ compositionId: 'Timeline', frame: 3 });
+        expect(x).toBeCloseTo(0.25, 1);
+        expect(y).toBeCloseTo(0.75, 1);
+        await layer().waitFor({ state: 'detached' });
+      });
+
+      it('gives the area that is dragged, inside the picture', async () => {
+        const { picked } = await pick('area');
+        await page.mouse.move(...await positionOf(0.5, 0.5));
+        await page.mouse.down();
+        await page.mouse.move(...await positionOf(1.5, 0.1), { steps: 3 });
+        await page.mouse.up();
+        const { x, y, width, height } = await picked as Required<StudioPick>;
+        expect(x).toBeCloseTo(0.5, 1);
+        expect(y).toBeCloseTo(0.1, 1);
+        expect(x + width).toBe(1);
+        expect(height).toBeCloseTo(0.4, 1);
+      });
+
+      it.each(['click', 'tap'] as const)('does not let the composition receive the %s', async (action) => {
+        const received = () => inside.locator('html').evaluate(({ dataset }) => dataset.received);
+        await inside.locator('[data-freemotion-stage]').evaluate((stage) => {
+          ['pointerdown', 'mousedown', 'click'].forEach(type => stage.addEventListener(type, () => {
+            document.documentElement.dataset.received = type;
+          }));
+        });
+        const { picked } = await pick('point');
+        const point = await positionOf(0.5, 0.5);
+        await (action === 'tap' ? page.touchscreen.tap(...point) : page.mouse.click(...point));
+        await picked;
+        // The next one does reach it, after whatever was left of the first one.
+        expect(await received()).toBeUndefined();
+        await page.mouse.click(...point);
+        expect(await received()).toBe('click');
+      });
+
+      it('does not cover the studio after the page disconnects', async () => {
+        const { picked } = await pick('area');
+        await page.evaluate(() => window.studio.close());
+        expect(await picked).toBe('disconnected');
+        await layer().waitFor({ state: 'detached' });
+      });
+
+      it('is cancelled with Esc, by the page and by another pick', async () => {
+        const first = await pick('point');
+        await page.keyboard.press('Escape');
+        expect(await first.picked).toBe('cancelled');
+        await layer().waitFor({ state: 'detached' });
+
+        const second = await pick('point');
+        await page.evaluate(() => window.studio.cancelPick());
+        expect(await second.picked).toBe('cancelled');
+        await layer().waitFor({ state: 'detached' });
+
+        const third = await pick('point');
+        const fourth = await pick('area');
+        expect(await third.picked).toBe('cancelled');
+        await inside.locator('[data-freemotion-pick="area"]').waitFor();
+        await page.evaluate(() => window.studio.cancelPick());
+        expect(await fourth.picked).toBe('cancelled');
+      });
     });
 
     it('connects again when the list of compositions changes', async () => {
@@ -242,6 +391,20 @@ describe('a page that embeds the studio', () => {
         writeFileSync(ENDING, source);
       }
       await page.waitForFunction(() => window.received.error.at(-1) === null);
+    });
+
+    it('does not mind a file with an error that the project no longer uses', async () => {
+      const source = readFileSync(TIMELINE, 'utf8');
+      const ending = readFileSync(ENDING, 'utf8');
+      try {
+        writeFileSync(ENDING, `${ending}\nconst = ;`);
+        await page.waitForFunction(() => window.received.error.at(-1)?.kind === 'build');
+        writeFileSync(TIMELINE, source.replace('import { Ending } from \'./timeline-ending\';', 'const Ending = () => null;'));
+        await page.waitForFunction(() => window.received.error.at(-1) === null);
+      } finally {
+        writeFileSync(ENDING, ending);
+        writeFileSync(TIMELINE, source);
+      }
     });
 
     it('tells when a composition fails to draw and when it works again', async () => {

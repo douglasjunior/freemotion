@@ -1,11 +1,12 @@
 import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 
-import type { StudioSequence, StudioState } from '../embed/protocol.js';
+import type { StudioRange, StudioSequence, StudioState } from '../embed/protocol.js';
 import type { AnyComposition } from '../runtime/composition.js';
 import { Player } from '../runtime/player.js';
 import type { TimelineEntry } from '../runtime/timeline-registry.js';
 
 import type { EmbedChannel } from './embed/channel.js';
+import { PickLayer, usePick } from './embed/pick.js';
 import { useEmbed } from './embed/use-embed.js';
 import { keyAction } from './keys.js';
 import { font, mono, ui } from './theme.js';
@@ -145,6 +146,8 @@ export const Studio = ({ compositions, embed }: StudioProps) => {
   const playing = playback !== null;
   const [loop, setLoop] = useState(true);
   const [muted, setMuted] = useState(false);
+  const [range, setRange] = useState<StudioRange | null>(null);
+  const { pick, start: startPick, finish: finishPick, cancel: cancelPick } = usePick();
   const folders = useMemo(() => [...new Set(compositions.map(item => item.folder ?? ''))], [compositions]);
 
   const frameRef = useRef(frame);
@@ -198,10 +201,14 @@ export const Studio = ({ compositions, embed }: StudioProps) => {
     playing,
     loop,
     muted,
-  }, [current, frame, playing, loop, muted]);
+    range,
+  }, [current, frame, playing, loop, muted, range]);
   useEmbed(embed, compositions, state, {
     show: (composition, value) => {
-      setCurrent(composition);
+      if (composition !== current) {
+        setCurrent(composition);
+        setRange(null);
+      }
       setPlayback(null);
       setFrame(Math.min(Math.max(0, value), composition.durationInFrames - 1));
     },
@@ -212,6 +219,9 @@ export const Studio = ({ compositions, embed }: StudioProps) => {
     pause: () => setPlayback(null),
     setLoop,
     setMuted,
+    setRange,
+    pick: startPick,
+    cancelPick,
   });
 
   useEffect(() => {
@@ -257,6 +267,27 @@ export const Studio = ({ compositions, embed }: StudioProps) => {
     return () => window.removeEventListener('keydown', onKey);
   }, [current, frame, last, seek]);
 
+  useEffect(() => {
+    const onEscape = ({ key }: KeyboardEvent) => {
+      if (key === 'Escape') {
+        if (pick) {
+          cancelPick();
+        } else {
+          setRange(null);
+        }
+      }
+    };
+    window.addEventListener('keydown', onEscape);
+    return () => window.removeEventListener('keydown', onEscape);
+  }, [pick, cancelPick]);
+
+  const onRenderError = (error?: Error) => {
+    if (error) {
+      cancelPick(); // The error took the place of the picture.
+    }
+    embed?.setError('render', error && { compositionId: current?.id, message: error.message, stack: error.stack });
+  };
+
   const currentId = current?.id;
   const onDiscover = useCallback((entries: readonly TimelineEntry[]) => {
     if (currentId) {
@@ -274,6 +305,7 @@ export const Studio = ({ compositions, embed }: StudioProps) => {
     const next = compositions.find(item => item.id === id);
     if (next) {
       setCurrent(next);
+      setRange(null);
       setPlayback(value => value && {});
       setFrame(value => Math.min(value, next.durationInFrames - 1));
     }
@@ -318,15 +350,16 @@ export const Studio = ({ compositions, embed }: StudioProps) => {
           </div>
         )}
         {current && fit > 0 && (
-          <div style={{ width: fit, boxShadow: '0 24px 70px rgba(0, 0, 0, 0.55)', borderRadius: 4, overflow: 'hidden' }}>
-            <ErrorBoundary key={current.id} onError={error => embed?.setError('render', error && { compositionId: current.id, message: error.message, stack: error.stack })}>
+          <div style={{ position: 'relative', width: fit, boxShadow: '0 24px 70px rgba(0, 0, 0, 0.55)', borderRadius: 4, overflow: 'hidden' }}>
+            <ErrorBoundary key={current.id} onError={onRenderError}>
               <Player composition={current} frame={frame} playing={playing} muted={muted} />
             </ErrorBoundary>
+            {pick && <PickLayer key={pick.id} mode={pick.mode} onPick={area => finishPick({ compositionId: current.id, frame, ...area })} />}
           </div>
         )}
       </main>
 
-      {current && <Timeline key={current.id} composition={current} frame={frame} onDiscover={onDiscover} onSelect={onSelect} />}
+      {current && <Timeline key={current.id} composition={current} frame={frame} range={range} onDiscover={onDiscover} onSelect={onSelect} onRange={embed && setRange} />}
       {current && (
         <footer style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 16px', background: ui.panel, borderTop: `1px solid ${ui.line}` }}>
           <IconButton label={playing ? 'Pause (space)' : 'Play (space)'} onClick={togglePlay}>

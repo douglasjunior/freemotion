@@ -1,37 +1,35 @@
 import { EMBED_OPTIONS_ID, type EmbedOptions } from '../../shared/embed-options.js';
-import { PROJECT_CHANGE_EVENT } from '../../shared/project-change.js';
+import { BROKEN_FILES_EVENT, CHECK_FILES_EVENT, PROJECT_CHANGE_EVENT } from '../../shared/studio-events.js';
 import type { HotImportMeta } from '../hot.js';
 
 import { EmbedChannel } from './channel.js';
 
 
-type ViteError = { readonly err: { readonly message: string; readonly stack: string; readonly id?: string } };
+type BuildError = { readonly message: string; readonly stack: string };
+type ViteError = { readonly err: BuildError & { readonly id?: string } };
 
-/** Asks Vite for the file, which answers with the status 500 when it does not compile. */
-async function compiles(file: string): Promise<boolean> {
-  const { status } = await fetch(`/@fs/${file.replace(/^\//, '')}`);
-  return status !== 500;
-}
-
-/** Tells the page when the project stops compiling, and when all of it compiles again. */
+/** Tells the page when the project stops compiling, and when all that it uses compiles again. */
 function reportBuildErrors(channel: EmbedChannel): void {
-  const brokenFiles = new Set<string>();
+  const errors = new Map<string, BuildError>();
+  const report = () => channel.setError('build', [...errors.values()].at(-1));
+
   const hot = (import.meta as HotImportMeta).hot;
-  hot?.on<ViteError>('vite:error', ({ err: { message, stack, id } }) => {
-    if (id) {
-      brokenFiles.add(id);
-    }
-    channel.setError('build', { message, stack });
+  hot?.on<ViteError>('vite:error', ({ err: { id = '', message, stack } }) => {
+    errors.set(id, { message, stack });
+    report();
   });
-  hot?.on(PROJECT_CHANGE_EVENT, async () => {
-    await Promise.all([...brokenFiles].map(async (file) => {
-      if (await compiles(file)) {
-        brokenFiles.delete(file);
-      }
-    }));
-    if (brokenFiles.size === 0) {
-      channel.setError('build');
+
+  // An update can come from another file, so only the server knows if the ones that failed still do.
+  const checkFiles = () => {
+    if (errors.size > 0) {
+      hot?.send(CHECK_FILES_EVENT, [...errors.keys()]);
     }
+  };
+  hot?.on(PROJECT_CHANGE_EVENT, checkFiles);
+  hot?.on('vite:afterUpdate', checkFiles);
+  hot?.on<readonly string[]>(BROKEN_FILES_EVENT, (broken) => {
+    [...errors.keys()].filter(file => !broken.includes(file)).forEach(file => errors.delete(file));
+    report();
   });
 }
 
