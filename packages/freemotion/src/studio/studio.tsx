@@ -1,8 +1,12 @@
 import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 
+import type { StudioSequence, StudioState } from '../embed/protocol.js';
 import type { AnyComposition } from '../runtime/composition.js';
 import { Player } from '../runtime/player.js';
+import type { TimelineEntry } from '../runtime/timeline-registry.js';
 
+import type { EmbedChannel } from './embed/channel.js';
+import { useEmbed } from './embed/use-embed.js';
 import { keyAction } from './keys.js';
 import { font, mono, ui } from './theme.js';
 import { Timeline } from './timeline.js';
@@ -43,7 +47,13 @@ function useFitWidth(width: number, height: number) {
   return { ref, fit };
 }
 
-class ErrorBoundary extends Component<{ readonly children: ReactNode }, { error: Error | null }> {
+type ErrorBoundaryProps = {
+  readonly children: ReactNode;
+  /** Called with the error, and without one when the boundary goes away, as after an edit that may fix it. */
+  readonly onError: (error?: Error) => void;
+};
+
+class ErrorBoundary extends Component<ErrorBoundaryProps, { error: Error | null }> {
   state = { error: null as Error | null };
 
   static getDerivedStateFromError(error: Error) {
@@ -52,6 +62,13 @@ class ErrorBoundary extends Component<{ readonly children: ReactNode }, { error:
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error(error, info.componentStack);
+    this.props.onError(error);
+  }
+
+  componentWillUnmount() {
+    if (this.state.error) {
+      this.props.onError();
+    }
   }
 
   render() {
@@ -109,11 +126,23 @@ const IconButton = ({ label, active, onClick, children }: {
   </button>
 );
 
-export const Studio = ({ compositions }: { readonly compositions: readonly AnyComposition[] }) => {
+const toSequence = ({ name, track, from, to }: TimelineEntry): StudioSequence => ({ name, track, from, to });
+
+/** What is playing: all of the composition or, with `to`, only until the frame before it. */
+type Playback = { readonly to?: number };
+
+export type StudioProps = {
+  readonly compositions: readonly AnyComposition[];
+  /** Set when a page shows the Studio in an iframe and can talk to it. */
+  readonly embed?: EmbedChannel;
+};
+
+export const Studio = ({ compositions, embed }: StudioProps) => {
   const [initial] = useState(() => readUrl(compositions));
   const [current, setCurrent] = useState(initial.composition);
   const [frame, setFrame] = useState(initial.frame);
-  const [playing, setPlaying] = useState(false);
+  const [playback, setPlayback] = useState<Playback | null>(null);
+  const playing = playback !== null;
   const [loop, setLoop] = useState(true);
   const [muted, setMuted] = useState(false);
   const folders = useMemo(() => [...new Set(compositions.map(item => item.folder ?? ''))], [compositions]);
@@ -133,31 +162,63 @@ export const Studio = ({ compositions }: { readonly compositions: readonly AnyCo
   }, [current, frame]);
 
   useEffect(() => {
-    if (!playing || !current) {
+    if (!playback || !current) {
       return;
     }
     const startedAt = performance.now();
+    const { to } = playback;
+    const end = to ?? current.durationInFrames;
+    const repeats = loop && to === undefined;
     // Playing from the last frame starts over.
-    const startFrame = frameRef.current >= current.durationInFrames - 1 ? 0 : frameRef.current;
+    const startFrame = to === undefined && frameRef.current >= end - 1 ? 0 : frameRef.current;
     let raf = requestAnimationFrame(function tick(now) {
       const next = startFrame + Math.floor(((now - startedAt) / 1000) * current.fps);
-      if (next > current.durationInFrames - 1 && !loop) {
-        setFrame(current.durationInFrames - 1);
-        setPlaying(false);
+      if (next >= end && !repeats) {
+        setFrame(end - 1);
+        setPlayback(null);
         return;
       }
-      setFrame(next % current.durationInFrames);
+      setFrame(next % end);
       raf = requestAnimationFrame(tick);
     });
     return () => cancelAnimationFrame(raf);
-  }, [playing, loop, current]);
+  }, [playback, loop, current]);
 
   const seek = useCallback((value: number) => {
-    setPlaying(false);
+    setPlayback(null);
     setFrame(Math.min(Math.max(0, value), last));
   }, [last]);
+  const togglePlay = () => setPlayback(value => (value ? null : {}));
+
+  const state = useMemo((): StudioState | undefined => current && {
+    compositionId: current.id,
+    frame,
+    fps: current.fps,
+    durationInFrames: current.durationInFrames,
+    playing,
+    loop,
+    muted,
+  }, [current, frame, playing, loop, muted]);
+  useEmbed(embed, compositions, state, {
+    show: (composition, value) => {
+      setCurrent(composition);
+      setPlayback(null);
+      setFrame(Math.min(Math.max(0, value), composition.durationInFrames - 1));
+    },
+    play: ({ from, to }) => {
+      setFrame(from);
+      setPlayback({ to });
+    },
+    pause: () => setPlayback(null),
+    setLoop,
+    setMuted,
+  });
 
   useEffect(() => {
+    // The page around it may have a text field, which would lose the keyboard when the pointer passes by.
+    if (embed) {
+      return;
+    }
     window.focus();
     const onPointer = () => window.focus();
     window.addEventListener('pointerover', onPointer);
@@ -166,7 +227,7 @@ export const Studio = ({ compositions }: { readonly compositions: readonly AnyCo
       window.removeEventListener('pointerover', onPointer);
       window.removeEventListener('pointerenter', onPointer, true);
     };
-  }, []);
+  }, [embed]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -178,7 +239,7 @@ export const Studio = ({ compositions }: { readonly compositions: readonly AnyCo
         event.preventDefault();
         switch (action.type) {
           case 'toggle-play':
-            setPlaying(value => !value);
+            togglePlay();
             break;
           case 'seek':
             seek(action.frame);
@@ -196,10 +257,24 @@ export const Studio = ({ compositions }: { readonly compositions: readonly AnyCo
     return () => window.removeEventListener('keydown', onKey);
   }, [current, frame, last, seek]);
 
+  const currentId = current?.id;
+  const onDiscover = useCallback((entries: readonly TimelineEntry[]) => {
+    if (currentId) {
+      embed?.setTimeline({ compositionId: currentId, sequences: entries.map(toSequence) });
+    }
+  }, [embed, currentId]);
+  const onSelect = useCallback((entry: TimelineEntry) => {
+    seek(entry.from);
+    if (currentId) {
+      embed?.select(currentId, toSequence(entry));
+    }
+  }, [embed, currentId, seek]);
+
   const choose = (id: string) => {
     const next = compositions.find(item => item.id === id);
     if (next) {
       setCurrent(next);
+      setPlayback(value => value && {});
       setFrame(value => Math.min(value, next.durationInFrames - 1));
     }
   };
@@ -244,17 +319,17 @@ export const Studio = ({ compositions }: { readonly compositions: readonly AnyCo
         )}
         {current && fit > 0 && (
           <div style={{ width: fit, boxShadow: '0 24px 70px rgba(0, 0, 0, 0.55)', borderRadius: 4, overflow: 'hidden' }}>
-            <ErrorBoundary key={current.id}>
+            <ErrorBoundary key={current.id} onError={error => embed?.setError('render', error && { compositionId: current.id, message: error.message, stack: error.stack })}>
               <Player composition={current} frame={frame} playing={playing} muted={muted} />
             </ErrorBoundary>
           </div>
         )}
       </main>
 
-      {current && <Timeline key={current.id} composition={current} frame={frame} seek={seek} />}
+      {current && <Timeline key={current.id} composition={current} frame={frame} onDiscover={onDiscover} onSelect={onSelect} />}
       {current && (
         <footer style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 16px', background: ui.panel, borderTop: `1px solid ${ui.line}` }}>
-          <IconButton label={playing ? 'Pause (space)' : 'Play (space)'} onClick={() => setPlaying(value => !value)}>
+          <IconButton label={playing ? 'Pause (space)' : 'Play (space)'} onClick={togglePlay}>
             {playing
               ? <svg width={14} height={14} viewBox="0 0 14 14"><rect x="2" y="1" width="3.5" height="12" rx="1" fill="currentColor" /><rect x="8.5" y="1" width="3.5" height="12" rx="1" fill="currentColor" /></svg>
               : <svg width={14} height={14} viewBox="0 0 14 14"><path d="M3 1.5v11l9.5-5.5z" fill="currentColor" /></svg>}

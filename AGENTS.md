@@ -34,10 +34,12 @@ packages/freemotion/
 │   │   ├── timeline-watch.ts # Keeps the timeline up to date with edits, loaded data and playback
 │   │   ├── render-page.tsx   # Page the renderer drives in headless Chromium
 │   │   ├── svg-recorder.ts   # Animated SVG: samples the stage's DOM after each frame, embeds styles and resources
-│   │   └── svg-export.ts     # Animated SVG: turns the samples into a <foreignObject> + CSS @keyframes document (pure)
+│   │   ├── svg-export.ts     # Animated SVG: turns the samples into a <foreignObject> + CSS @keyframes document (pure)
+│   │   └── embed/            # The Studio's side of the messages with a page that shows it in an iframe
+│   ├── embed/                # `freemotion/embed`: the page's side, one file without imports, and the types of the messages
 │   ├── shared/               # Used by the browser and by Node
 │   │   ├── render-api.ts     # Contract between render-page (browser) and render.ts (Node)
-│   │   └── audio-merge.ts, remote-url.ts
+│   │   └── audio-merge.ts, remote-url.ts, embed-options.ts, project-change.ts
 │   └── node/                 # The CLI (Node only)
 │       ├── cli.ts            # bin entry
 │       ├── args.ts           # Argument parsing and help texts
@@ -72,6 +74,7 @@ packages/three/               # @free-motion/three (ThreeCanvas)
 - **Three.** `useContextBridge` passes frame and playback contexts into the R3F reconciler. Environment and render holds are module state and cross reconcilers only when the runtime is shared. `ThreeCanvas` advances R3F from the composition frame and holds rendering during loading and drawing.
 - **Animated SVG** (`--format svg`): one tab, frames in order; after each `setFrame()` the page records the stage's DOM (`svg-recorder.ts`) and at the end builds the file (`svg-export.ts`): the markup inside a `<foreignObject>`, and every value that changed between frames as `@keyframes` stepping at the frame rate. Elements are written once per contiguous run of frames they are rendered in, and what is inside them starts with a negative `animation-delay`, because Chromium only starts animations once every ancestor is displayed. No ffmpeg.
 - **Studio timeline.** `discoverTimeline` draws the composition once, off screen and with every `<Sequence>` open, in a tree that React never finishes: no effect runs, so media and WebGL stay closed. Sequences report themselves through `TimelineContext`; the mounted ones also do it through `timeline-registry.ts`, which covers those that depend on the frame.
+- **Embedding.** With `--embed-origin`, `EmbedChannel` (`studio/embed/channel.ts`) exchanges `postMessage`s with the page around the Studio: it keeps the last state, timeline and error, answers `hello` with all of them, and hands the commands to `useEmbed`, which sends from effects so that it never adds a render. `src/embed/protocol.ts` has the types of both sides. Any new message goes there, in the README tables and in the client.
 - **Errors must fail the render.** Render errors are caught through `onUncaughtError` in the render page; any `pageerror` in a tab also aborts.
 
 ## Conventions

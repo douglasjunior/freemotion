@@ -101,8 +101,8 @@ export function run(args: readonly string[], cwd: string, env: NodeJS.ProcessEnv
 export type Studio = { url: string; output: string; stop: () => Promise<void> };
 
 /** Starts the studio of a project and waits until it is ready. */
-export async function startStudio(cwd: string, { cli = CLI } = {}): Promise<Studio> {
-  const child = spawn(process.execPath, [cli, 'studio', '--port', '0', '--no-open'], { cwd });
+export async function startStudio(cwd: string, { cli = CLI, args = [] as readonly string[] } = {}): Promise<Studio> {
+  const child = spawn(process.execPath, [cli, 'studio', '--port', '0', '--no-open', ...args], { cwd });
   const closed = new Promise(resolve => child.once('close', resolve));
   let output = '';
   const url = await new Promise<string>((resolve, reject) => {

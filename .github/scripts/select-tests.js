@@ -18,6 +18,8 @@ const AREAS_BY_PATH = {
   'packages/three/README.md': [],
   'packages/three/': ['three'],
 
+  'packages/freemotion/src/embed/': ['front-end'],
+  'packages/freemotion/src/studio/embed/': ['front-end', 'three'],
   'packages/freemotion/src/studio/keys.': ['front-end', 'three'],
   'packages/freemotion/src/studio/main.': ['front-end', 'three'],
   'packages/freemotion/src/studio/studio.': ['front-end', 'three'],

@@ -12,12 +12,14 @@ export type StudioOptions = {
   readonly port?: number;
   readonly host?: string | boolean;
   readonly open?: boolean;
+  /** Origins of the pages that can control the studio from around an iframe. */
+  readonly embedOrigins?: readonly string[];
   readonly log: Logger;
 };
 
 /** Starts the studio: a Vite dev server whose `/` is the preview app, with hot reload. */
-export async function startStudio({ root, entry, configFile, port = 3000, host, open = false, log }: StudioOptions): Promise<ViteDevServer> {
-  const base = await createViteConfig({ root, entry: resolveEntry(root, entry), command: 'serve', configFile });
+export async function startStudio({ root, entry, configFile, port = 3000, host, open = false, embedOrigins, log }: StudioOptions): Promise<ViteDevServer> {
+  const base = await createViteConfig({ root, entry: resolveEntry(root, entry), command: 'serve', configFile, embedOrigins });
   const server = await createServer(mergeConfig(base, {
     server: { port, host, open, strictPort: false },
   } satisfies InlineConfig));

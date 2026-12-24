@@ -1,13 +1,10 @@
 import type { AnyComposition } from '../runtime/composition.js';
 import { getTimelineSnapshot, subscribeTimeline, type TimelineEntry } from '../runtime/timeline-registry.js';
 
+import type { HotImportMeta } from './hot.js';
 import { discoverTimeline } from './timeline-discovery.js';
 import type { TimelineEntries } from './timeline-layout.js';
 
-
-type HotImportMeta = ImportMeta & {
-  readonly hot?: { readonly on: (event: string, listener: () => void) => void; readonly off: (event: string, listener: () => void) => void };
-};
 
 /** React Refresh swaps the components of an edited file 16 ms after the file loads. */
 const AFTER_REFRESH_MS = 50;
@@ -67,7 +64,6 @@ export function watchTimeline(composition: AnyComposition, onChange: (entries: T
     discoverIn(AFTER_REFRESH_MS);
   };
 
-  // Vite only provides `hot` to the files that have `import.meta.hot` in their code.
   const hot = (import.meta as HotImportMeta).hot;
   const unsubscribe = subscribeTimeline(onMounted);
   hot?.on('vite:afterUpdate', onEdit);

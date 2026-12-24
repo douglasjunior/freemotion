@@ -23,16 +23,17 @@ const styleOf = (track?: SequenceTrack) => (track && TRACK_STYLES[track]) ?? { l
 type BarProps = {
   readonly entry: TimelineEntry;
   readonly duration: number;
-  readonly seek: (frame: number) => void;
+  readonly onSelect: (entry: TimelineEntry) => void;
 };
 
-const Bar = ({ entry: { name, track, from, to }, duration, seek }: BarProps) => {
+const Bar = ({ entry, duration, onSelect }: BarProps) => {
+  const { name, track, from, to } = entry;
   const { color } = styleOf(track);
   return (
     <button
       type="button"
       title={`${name} · ${from}–${to}`}
-      onClick={() => seek(from)}
+      onClick={() => onSelect(entry)}
       style={{
         position: 'absolute',
         left: `${(from / duration) * 100}%`,
@@ -59,17 +60,17 @@ type LanesProps = {
   readonly lanes: readonly TimelineLane[];
   readonly labelWidth: number;
   readonly duration: number;
-  readonly seek: (frame: number) => void;
+  readonly onSelect: (entry: TimelineEntry) => void;
 };
 
 /** Apart from the playhead, so that the bars are not drawn again on every frame. */
-const Lanes = memo(({ lanes, labelWidth, duration, seek }: LanesProps) => lanes.map(({ track, rows }, lane) => (
+const Lanes = memo(({ lanes, labelWidth, duration, onSelect }: LanesProps) => lanes.map(({ track, rows }, lane) => (
   <div key={lane} style={{ display: 'flex' }}>
     <div style={{ width: labelWidth, fontSize: 11, lineHeight: `${BAR_HEIGHT}px`, color: ui.muted }}>{styleOf(track).label}</div>
     <div style={{ flex: 1 }}>
       {rows.map((row, i) => (
         <div key={i} style={{ position: 'relative', height: ROW_HEIGHT }}>
-          {row.map(entry => <Bar key={entry.id} entry={entry} duration={duration} seek={seek} />)}
+          {row.map(entry => <Bar key={entry.id} entry={entry} duration={duration} onSelect={onSelect} />)}
         </div>
       ))}
     </div>
@@ -79,13 +80,18 @@ const Lanes = memo(({ lanes, labelWidth, duration, seek }: LanesProps) => lanes.
 export type TimelineProps = {
   readonly composition: AnyComposition;
   readonly frame: number;
-  readonly seek: (frame: number) => void;
+  /** Called with the sequences of the composition, and again when they change. */
+  readonly onDiscover: (entries: readonly TimelineEntry[]) => void;
+  readonly onSelect: (entry: TimelineEntry) => void;
 };
 
-/** The named sequences of a composition, in a lane per track. Clicking one goes to its first frame. */
-export function Timeline({ composition, frame, seek }: TimelineProps) {
+/** The named sequences of a composition, in a lane per track. */
+export function Timeline({ composition, frame, onDiscover, onSelect }: TimelineProps) {
   const [entries, setEntries] = useState<TimelineEntries>({ discovered: [], late: [] });
-  useEffect(() => watchTimeline(composition, setEntries), [composition]);
+  useEffect(() => watchTimeline(composition, (found) => {
+    setEntries(found);
+    onDiscover([...found.discovered, ...found.late]);
+  }), [composition, onDiscover]);
   const lanes = useMemo(() => layoutTimeline(entries), [entries]);
   if (lanes.length === 0) {
     return null;
@@ -99,7 +105,7 @@ export function Timeline({ composition, frame, seek }: TimelineProps) {
       style={{ maxHeight: ROW_HEIGHT * 7, padding: '8px 16px', overflowY: 'auto', background: ui.panel, borderTop: `1px solid ${ui.line}` }}
     >
       <div style={{ position: 'relative' }}>
-        <Lanes lanes={lanes} labelWidth={labelWidth} duration={duration} seek={seek} />
+        <Lanes lanes={lanes} labelWidth={labelWidth} duration={duration} onSelect={onSelect} />
         <div style={{ position: 'absolute', inset: `0 0 0 ${labelWidth}px`, pointerEvents: 'none' }}>
           <div style={{ position: 'absolute', left: `${(frame / duration) * 100}%`, height: '100%', borderLeft: `1px solid ${ui.accent}` }} />
         </div>
