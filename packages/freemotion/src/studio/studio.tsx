@@ -1,30 +1,12 @@
-import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ErrorInfo, type ReactNode } from 'react';
+import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 
 import type { AnyComposition } from '../runtime/composition.js';
 import { Player } from '../runtime/player.js';
 
 import { keyAction } from './keys.js';
+import { font, mono, ui } from './theme.js';
 import { Timeline } from './timeline.js';
 
-
-const ui = {
-  bg: '#09090d',
-  panel: '#111117',
-  raised: '#1a1a22',
-  line: 'rgba(255, 255, 255, 0.08)',
-  text: '#ececf1',
-  muted: '#8b8b9a',
-  accent: '#ff4f7b',
-  accent2: '#ffb547',
-  error: '#ff6b6b',
-};
-
-const font: CSSProperties = {
-  fontFamily: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
-  fontSize: 13,
-  color: ui.text,
-};
-const mono = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 
 export function timecode(frame: number, fps: number): string {
   const seconds = Math.floor(frame / fps);
@@ -269,7 +251,7 @@ export const Studio = ({ compositions }: { readonly compositions: readonly AnyCo
         )}
       </main>
 
-      {current && <Timeline duration={current.durationInFrames} frame={frame} seek={seek} />}
+      {current && <Timeline key={current.id} composition={current} frame={frame} seek={seek} />}
       {current && (
         <footer style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 16px', background: ui.panel, borderTop: `1px solid ${ui.line}` }}>
           <IconButton label={playing ? 'Pause (space)' : 'Play (space)'} onClick={() => setPlaying(value => !value)}>

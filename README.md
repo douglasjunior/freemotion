@@ -147,7 +147,15 @@ npx freemotion studio [options]
 | `--config <file>` | Vite config to merge (default: `vite.config.*` in the project) |
 | `--no-config` | Ignore the project's Vite config |
 
-Named `<Sequence name="Scene">` and `<Series.Sequence name="Scene">` components appear as clickable tracks in the Studio timeline. Nested sequences appear only while their parent is mounted.
+Named `<Sequence name="Scene">` and `<Series.Sequence name="Scene">` components appear as clickable tracks in the Studio timeline. The whole composition is there from the start, nested sequences included. Give them a `track` (`scene`, `clip`, `text` or `sound`) to show each kind on its own track:
+
+```tsx
+<Sequence name="Intro" track="scene" durationInFrames={90}>
+  <Sequence name="Title" track="text" from={15}>…</Sequence>
+</Sequence>
+```
+
+Sequences that depend on the current frame or on data loaded in an effect, and the ones inside `<ThreeCanvas>`, are added when the playhead reaches them.
 
 ### Keyboard Shortcuts
 
@@ -404,8 +412,8 @@ Everything is exported from `freemotion`.
 | `measureSpring({ fps, config?, threshold? })` | How many frames a spring takes to settle within `threshold` (0.005, or 0.5% of the travel) of its target. |
 | `Easing` | `linear`, `ease`, `quad`, `cubic`, `poly(n)`, `sin`, `circle`, `exp`, `elastic(b)`, `back(s)`, `bounce`, `bezier(x1, y1, x2, y2)` and the modifiers `in`, `out`, `inOut`. |
 | `<AbsoluteFill>` | A full-size, absolutely positioned flex column. The basic layer. |
-| `<Sequence from durationInFrames name? premountFor? layout>` | Shifts time for its children, optionally preloading before `from` with `premountFor`. |
-| `<Series>` / `<Series.Sequence durationInFrames offset name?>` | Plays sequences one after the other. A negative `offset` overlaps them. |
+| `<Sequence from durationInFrames name? track? premountFor? layout>` | Shifts time for its children, optionally preloading before `from` with `premountFor`. `name` and `track` show it in the Studio timeline. |
+| `<Series>` / `<Series.Sequence durationInFrames offset name? track?>` | Plays sequences one after the other. A negative `offset` overlaps them. |
 | `<Freeze frame active?>` | Freezes time for its children at `frame`. Inside it, `<Video>` displays the frozen frame and `<Audio>` stays silent. |
 | `<Img>` | An `<img>` that holds the render until it has loaded. |
 | `<Audio src volume? loop? playbackRate? trimBefore? trimAfter? muted?>` | Declares an audio track synchronized with playback and mixed during render. |

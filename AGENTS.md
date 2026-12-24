@@ -20,6 +20,7 @@ packages/freemotion/
 │   │   ├── audio.tsx, audio-registry.ts, video.tsx, freeze.tsx, font.ts
 │   │   ├── environment.ts, playback.tsx, context-bridge.tsx, timeline-registry.ts
 │   │   ├── sequence.tsx      # <Sequence>, <Series>
+│   │   ├── discovery-boundary.tsx
 │   │   ├── interpolate.ts, easing.ts, spring.ts, random.ts
 │   │   ├── delay-render.ts   # Render holds: delayRender/continueRender/cancelRender
 │   │   ├── img.tsx, static-file.ts, absolute-fill.tsx
@@ -28,7 +29,9 @@ packages/freemotion/
 │   │   └── scroll.tsx        # useScrollFrame, <ScrollPlayer>, scrollProgress
 │   ├── studio/               # Browser apps served/bundled by the CLI
 │   │   ├── main.tsx, studio.tsx  # `freemotion studio`
-│   │   ├── timeline.tsx, timeline-layout.ts, keys.ts
+│   │   ├── timeline.tsx, timeline-layout.ts, keys.ts, theme.ts
+│   │   ├── timeline-discovery.tsx # Finds every named sequence of a composition for the timeline
+│   │   ├── timeline-watch.ts # Keeps the timeline up to date with edits, loaded data and playback
 │   │   ├── render-page.tsx   # Page the renderer drives in headless Chromium
 │   │   ├── svg-recorder.ts   # Animated SVG: samples the stage's DOM after each frame, embeds styles and resources
 │   │   └── svg-export.ts     # Animated SVG: turns the samples into a <foreignObject> + CSS @keyframes document (pure)
@@ -42,7 +45,7 @@ packages/freemotion/
 │       ├── render.ts         # Build → preview server → Chromium tabs → ffmpeg
 │       ├── video/            # Frame server, decoding and LRU cache
 │       ├── audio/            # Audio collection, planning and mixing
-│       ├── progress.ts, gl.ts, bundle-cache.ts, public-dir.ts
+│       ├── progress.ts, gl.ts, bundle-cache.ts, glob-directories.ts, public-dir.ts
 │       ├── ordered-frames.ts # Parallel capture, in-order consumption, bounded memory
 │       ├── memory.ts         # Reads the memory left on the machine and rates it
 │       ├── tab-pool.ts       # Browser tabs of a render: opens and closes them as memory allows
@@ -68,6 +71,7 @@ packages/three/               # @free-motion/three (ThreeCanvas)
 - **Render resources.** The machine must never run out of memory, whatever the composition: `MemoryMonitor` rates what is left, `TabPool` opens and closes tabs by it, `FrameService` limits the video decoders, and every ffmpeg runs with a bounded number of threads. Anything that grows with the length of a video or the number of assets needs a limit. The renderer recycles tabs after a configurable number of frames. Bundle builds are cached and project public assets are served without copying. `--gl` selects Chromium's WebGL backend; `swangle` supports headless software rendering.
 - **Three.** `useContextBridge` passes frame and playback contexts into the R3F reconciler. Environment and render holds are module state and cross reconcilers only when the runtime is shared. `ThreeCanvas` advances R3F from the composition frame and holds rendering during loading and drawing.
 - **Animated SVG** (`--format svg`): one tab, frames in order; after each `setFrame()` the page records the stage's DOM (`svg-recorder.ts`) and at the end builds the file (`svg-export.ts`): the markup inside a `<foreignObject>`, and every value that changed between frames as `@keyframes` stepping at the frame rate. Elements are written once per contiguous run of frames they are rendered in, and what is inside them starts with a negative `animation-delay`, because Chromium only starts animations once every ancestor is displayed. No ffmpeg.
+- **Studio timeline.** `discoverTimeline` draws the composition once, off screen and with every `<Sequence>` open, in a tree that React never finishes: no effect runs, so media and WebGL stay closed. Sequences report themselves through `TimelineContext`; the mounted ones also do it through `timeline-registry.ts`, which covers those that depend on the frame.
 - **Errors must fail the render.** Render errors are caught through `onUncaughtError` in the render page; any `pageerror` in a tab also aborts.
 
 ## Conventions

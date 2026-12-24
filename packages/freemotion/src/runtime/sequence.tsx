@@ -1,12 +1,11 @@
-import { Children, Fragment, createContext, isValidElement, useContext, useEffect, useId, type CSSProperties, type ReactNode } from 'react';
+import { Children, Fragment, isValidElement, useContext, useEffect, useId, type CSSProperties, type ReactNode } from 'react';
 
 import { AbsoluteFill } from './absolute-fill.js';
+import { DiscoveryBoundary } from './discovery-boundary.js';
 import { getEnvironment } from './environment.js';
 import { FrameProvider, useFrameState } from './frame.js';
-import { addTimelineEntry } from './timeline-registry.js';
+import { TimelineContext, addTimelineEntry, type SequenceTrack } from './timeline-registry.js';
 
-
-const DepthContext = createContext(0);
 
 export type SequenceProps = {
   /** Frame of the parent timeline where this sequence starts. Default `0`. */
@@ -21,8 +20,10 @@ export type SequenceProps = {
   /** `'absolute-fill'` (default) wraps the children in an `<AbsoluteFill>`; `'none'` renders them as they are. */
   readonly layout?: 'absolute-fill' | 'none';
   readonly style?: CSSProperties;
-  /** Shown in error messages. */
+  /** Shown in the Studio timeline and in error messages. */
   readonly name?: string;
+  /** Track of the Studio timeline that shows it. By default, one shared by the sequences without a track. */
+  readonly track?: SequenceTrack;
   readonly children?: ReactNode;
 };
 
@@ -43,6 +44,7 @@ export const Sequence = ({
   layout = 'absolute-fill',
   style,
   name,
+  track,
   children,
 }: SequenceProps) => {
   assertFrames(from, '"from"', name);
@@ -53,11 +55,29 @@ export const Sequence = ({
   const { config, frame, offset: parentOffset, frozen: parentFrozen } = useFrameState();
   const local = frame - from;
   const id = useId();
-  const depth = useContext(DepthContext);
+  const { depth, discover, ...parent } = useContext(TimelineContext);
+  const offset = parentOffset + from;
+  const shownFrom = Math.max(parent.from, offset);
+  const shownTo = Math.min(parent.to, config.durationInFrames, offset + durationInFrames);
+  const isShown = shownFrom < shownTo;
   useEffect(() => {
-    if (!name || !getEnvironment().isStudio) return;
-    return addTimelineEntry({ id, name, from: parentOffset + from, durationInFrames, depth });
-  }, [id, name, parentOffset, from, durationInFrames, depth]);
+    if (!name || !isShown || !getEnvironment().isStudio) return;
+    return addTimelineEntry({ id, name, track, from: shownFrom, to: shownTo, depth });
+  }, [id, name, track, isShown, shownFrom, shownTo, depth]);
+
+  const inTimeline = (content: ReactNode) => (
+    <TimelineContext value={{ depth: depth + 1, from: shownFrom, to: shownTo, discover }}>{content}</TimelineContext>
+  );
+
+  if (discover) {
+    if (!isShown) return null;
+    if (name) discover({ id, name, track, from: shownFrom, to: shownTo, depth });
+    return inTimeline(
+      <FrameProvider config={config} frame={0} offset={offset}>
+        <DiscoveryBoundary>{children}</DiscoveryBoundary>
+      </FrameProvider>,
+    );
+  }
 
   const isPremounting = !getEnvironment().isRendering
     && premountFor > 0
@@ -75,11 +95,11 @@ export const Sequence = ({
     <FrameProvider
       config={config}
       frame={effectiveFrame}
-      offset={parentOffset + from}
+      offset={offset}
       frozen={effectiveFrozen}
       premounting={isPremounting}
     >
-      {getEnvironment().isStudio ? <DepthContext.Provider value={depth + 1}>{children}</DepthContext.Provider> : children}
+      {getEnvironment().isStudio ? inTimeline(children) : children}
     </FrameProvider>
   );
 

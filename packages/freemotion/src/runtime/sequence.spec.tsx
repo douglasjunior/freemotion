@@ -6,7 +6,7 @@ import { resetEnvironment, setEnvironment } from './environment.js';
 import { useCurrentFrame, useFrameState, useVideoConfig } from './frame.js';
 import { Sequence, Series } from './sequence.js';
 import { Stage } from './stage.js';
-import { getTimelineSnapshot } from './timeline-registry.js';
+import { getTimelineSnapshot, TimelineContext, type TimelineEntry } from './timeline-registry.js';
 
 
 const config = { fps: 30, width: 320, height: 180, durationInFrames: 100 };
@@ -197,5 +197,40 @@ describe('studio timeline registration', () => {
       });
     }
     resetEnvironment();
+  });
+});
+
+describe('Sequence while the Studio looks for sequences', () => {
+  const discover = (children: ReactNode) => {
+    const entries: TimelineEntry[] = [];
+    draw(0, <TimelineContext value={{ depth: 0, from: 0, to: 100, discover: entry => entries.push(entry) }}>{children}</TimelineContext>);
+    return entries.map(({ id: _id, ...entry }) => entry);
+  };
+
+  it('reports the nested ones wherever they are', () => {
+    expect(discover(
+      <Sequence name="scene" track="scene" from={40} durationInFrames={20}>
+        <Sequence from={5}><Sequence name="title" track="text" from={1} durationInFrames={3}><div /></Sequence></Sequence>
+      </Sequence>,
+    )).toEqual([
+      { name: 'scene', track: 'scene', from: 40, to: 60, depth: 0 },
+      { name: 'title', track: 'text', from: 46, to: 49, depth: 2 },
+    ]);
+  });
+
+  it('reports only the frames that are shown', () => {
+    expect(discover(
+      <>
+        <Sequence name="early" from={-10} durationInFrames={20}><div /></Sequence>
+        <Sequence name="parent" from={80}>
+          <Sequence name="long" from={10} durationInFrames={500}><div /></Sequence>
+          <Sequence name="never" from={20}><div /></Sequence>
+        </Sequence>
+      </>,
+    )).toEqual([
+      { name: 'early', track: undefined, from: 0, to: 10, depth: 0 },
+      { name: 'parent', track: undefined, from: 80, to: 100, depth: 0 },
+      { name: 'long', track: undefined, from: 90, to: 100, depth: 1 },
+    ]);
   });
 });
