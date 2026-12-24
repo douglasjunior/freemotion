@@ -6,7 +6,6 @@ import { dirname, join, resolve } from 'node:path';
 import type { Browser, CDPSession, Page } from 'playwright-core';
 import { build, mergeConfig, preview, type InlineConfig } from 'vite';
 
-import { isRemoteUrl, withoutQuery } from '../shared/remote-url.js';
 import { RENDER_API_GLOBAL, type AudioAsset, type CompositionMeta } from '../shared/render-api.js';
 
 import { AudioCollector, audioEncodeArgs, locateAudio, mixAudio, planAudio, probeAudioMedia, type AudioProbeInfo } from './audio/index.js';
@@ -360,31 +359,30 @@ async function addAudio(session: Session, job: RenderJob & { readonly format: Co
   readonly tempDir: string;
 }): Promise<void> {
   const { options, reporter } = session;
-  const sources = await locateAudio(options.muted ? [] : assets, {
-    publicDir: session.publicDir,
-    downloadDir: tempDir,
-    onDownload: url => options.log.progress(`${job.id} · downloading ${withoutQuery(url)}`),
-  });
-
   const probeCache = new Map<string, AudioProbeInfo | undefined>();
-  const probe = async (file: string) => {
-    let info = probeCache.get(file);
-    if (info === undefined && !probeCache.has(file)) {
-      info = await probeAudioMedia(file, session.ffmpeg);
-      probeCache.set(file, info);
+  const probe = async (src: string) => {
+    let info = probeCache.get(src);
+    if (info === undefined && !probeCache.has(src)) {
+      info = await probeAudioMedia(src, session.ffmpeg);
+      probeCache.set(src, info);
     }
     return info;
   };
 
+  const localAssets = await locateAudio(options.muted ? [] : assets, {
+    publicDir: session.publicDir,
+    downloadDir: tempDir,
+    probe,
+    onDownload: url => options.log.progress(`${job.id} · downloading ${url}`),
+  });
+
   let hasAudio = false;
-  for (const { src, file, volumes } of sources) {
-    if (volumes.length === 0) continue;
-    const info = await probe(file);
+  for (const asset of localAssets) {
+    if (asset.volumes.length === 0) continue;
+    const info = await probe(asset.src);
     if (info?.hasAudio) {
       hasAudio = true;
-    } else if (isRemoteUrl(src)) {
-      // Servers answer with a web page when a link expired or needs a login.
-      throw new Error(`freemotion: "${withoutQuery(src)}" is not an audio file.`);
+      break;
     }
   }
 
@@ -414,7 +412,7 @@ async function addAudio(session: Session, job: RenderJob & { readonly format: Co
     const step = options.everyNthFrame ?? 1;
     const range = { from: frames[0]!, to: frames[0]! + frames.length * step };
     const plan = await planAudio({
-      assets: sources,
+      assets: localAssets,
       fps,
       range,
       step,

@@ -1,11 +1,11 @@
 import { writeFile } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { join, posix, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 
-import { isRemoteUrl, withoutQuery } from '../../shared/remote-url.js';
+import { isRemoteUrl } from '../../shared/remote-url.js';
 import type { AudioAsset } from '../../shared/render-api.js';
 
-import type { AudioSource } from './audio-plan.js';
+import type { AudioProbeFunction } from './audio-plan.js';
 
 
 const ATTEMPTS = 3;
@@ -20,6 +20,9 @@ const LIMITS = {
   /** Wait before the second attempt. The next ones wait longer. */
   retryMs: 1_000,
 };
+
+/** A URL as it can appear in a message: the query of a signed one gives access to the file. */
+const withoutQuery = (url: string) => url.replace(/[?#].*$/, '');
 
 class HttpError extends Error {
   constructor(readonly status: number, statusText: string) {
@@ -89,26 +92,37 @@ export async function download(url: string, file: string, limits: Partial<typeof
   }
 }
 
+/** The name of the file in a URL, with only what every system accepts, so that messages can refer to it. */
+const fileNameOf = (url: string) => posix.basename(withoutQuery(url)).replace(/[^\w.-]/g, '_').slice(-60);
+
 export type LocateAudioOptions = {
   readonly publicDir: string;
   /** Where to save the audio that comes from a URL. */
   readonly downloadDir: string;
+  readonly probe: AudioProbeFunction;
   readonly onDownload?: (url: string) => void;
 };
 
-/** Finds the file of each asset: in the public folder or, for a URL, downloaded once. */
-export async function locateAudio(assets: readonly AudioAsset[], { publicDir, downloadDir, onDownload }: LocateAudioOptions): Promise<AudioSource[]> {
-  const downloads = new Map<string, string>();
-  const sources: AudioSource[] = [];
-  for (const asset of assets) {
-    const { src } = asset;
-    if (isRemoteUrl(src) && !downloads.has(src)) {
-      const file = join(downloadDir, `download_${downloads.size}`);
-      onDownload?.(src);
-      await download(src, file);
-      downloads.set(src, file);
-    }
-    sources.push({ ...asset, file: downloads.get(src) ?? (isAbsolute(src) ? src : resolve(publicDir, src)) });
+async function downloadAudio(url: string, file: string, { probe, onDownload }: LocateAudioOptions): Promise<void> {
+  onDownload?.(withoutQuery(url));
+  await download(url, file);
+  if (!(await probe(file))?.hasAudio) {
+    // Servers answer with a web page when a link expired or needs a login.
+    throw new Error(`freemotion: "${withoutQuery(url)}" is not an audio file.`);
   }
-  return sources;
+}
+
+/** Points the `src` of each asset to a file: in the public folder or, for a URL, downloaded once. */
+export async function locateAudio(assets: readonly AudioAsset[], options: LocateAudioOptions): Promise<AudioAsset[]> {
+  const files = new Map<string, string>();
+  for (const src of new Set(assets.map(asset => asset.src))) {
+    if (isRemoteUrl(src)) {
+      const file = join(options.downloadDir, `${files.size}-${fileNameOf(src)}`);
+      await downloadAudio(src, file, options);
+      files.set(src, file);
+    } else {
+      files.set(src, resolve(options.publicDir, src));
+    }
+  }
+  return assets.map(asset => ({ ...asset, src: files.get(asset.src)! }));
 }

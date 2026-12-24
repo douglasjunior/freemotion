@@ -61,8 +61,8 @@ describe('audio files', () => {
 
   describe('locateAudio', () => {
     const publicDir = resolve('/my/project/public');
-    const filesOf = async (...srcs: string[]) =>
-      (await locateAudio(srcs.map(assetOf), { publicDir, downloadDir: dir })).map(({ file }) => file);
+    const options = () => ({ publicDir, downloadDir: dir, probe: () => ({ hasAudio: true, duration: 1 }) });
+    const filesOf = async (...srcs: string[]) => (await locateAudio(srcs.map(assetOf), options())).map(({ src }) => src);
 
     it('finds local files in the public folder, or where an absolute path says', async () => {
       const absolute = resolve('/music/song.mp3');
@@ -82,8 +82,14 @@ describe('audio files', () => {
 
     it('says what it downloads', async () => {
       const onDownload = vi.fn();
-      await locateAudio([assetOf(`${origin}/song.mp3`), assetOf('local.mp3')], { publicDir, downloadDir: dir, onDownload });
+      await locateAudio([assetOf(`${origin}/song.mp3?token=secret`), assetOf('local.mp3')], { ...options(), onDownload });
       expect(onDownload.mock.calls).toEqual([[`${origin}/song.mp3`]]);
+    });
+
+    it('fails when the URL has something else', async () => {
+      const probe = () => ({ hasAudio: false, duration: 0 });
+      await expect(locateAudio([assetOf(`${origin}/login?token=secret`)], { ...options(), probe }))
+        .rejects.toThrow(`"${origin}/login" is not an audio file.`);
     });
   });
 

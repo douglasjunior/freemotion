@@ -12,9 +12,6 @@ import { probeAudioMedia } from './probe.js';
 import { mixAudio } from './run-audio.js';
 
 
-/** The source of an asset whose `src` is already the path of its file. */
-const withFile = (asset: AudioAsset) => ({ ...asset, file: asset.src });
-
 function generateSine(path: string, durationSec = 2, freq = 1000): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     const proc = spawn('ffmpeg', [
@@ -148,7 +145,7 @@ describe.runIf(hasFfmpeg)('run-audio (ffmpeg integration)', () => {
     };
 
     const plan = await planAudio({
-      assets: [withFile(asset)],
+      assets: [asset],
       fps: 30,
       range: { from: 0, to: 60 }, // 2.0 seconds total
       probe: probeAudioMedia,
@@ -203,7 +200,7 @@ describe.runIf(hasFfmpeg)('run-audio (ffmpeg integration)', () => {
     await mkdir(halfDir, { recursive: true });
 
     const fullPlan = await planAudio({
-      assets: [withFile(fullVolAsset)],
+      assets: [fullVolAsset],
       fps: 30,
       range: { from: 0, to: 30 },
       probe: probeAudioMedia,
@@ -211,7 +208,7 @@ describe.runIf(hasFfmpeg)('run-audio (ffmpeg integration)', () => {
     });
 
     const halfPlan = await planAudio({
-      assets: [withFile(halfVolAsset)],
+      assets: [halfVolAsset],
       fps: 30,
       range: { from: 0, to: 30 },
       probe: probeAudioMedia,
@@ -247,7 +244,7 @@ describe.runIf(hasFfmpeg)('run-audio (ffmpeg integration)', () => {
     };
 
     const plan = await planAudio({
-      assets: [withFile(rampAsset)],
+      assets: [rampAsset],
       fps: 30,
       range: { from: 0, to: 60 },
       probe: probeAudioMedia,
@@ -297,7 +294,7 @@ describe.runIf(hasFfmpeg)('run-audio (ffmpeg integration)', () => {
     };
 
     const plan = await planAudio({
-      assets: [withFile(rampDelayed)],
+      assets: [rampDelayed],
       fps: 30,
       range: { from: 0, to: 60 }, // 2.0s total
       probe: probeAudioMedia,
@@ -342,7 +339,7 @@ describe.runIf(hasFfmpeg)('run-audio (ffmpeg integration)', () => {
     };
 
     const plan = await planAudio({
-      assets: [withFile(loopAsset)],
+      assets: [loopAsset],
       fps: 30,
       range: { from: 0, to: 90 }, // 3.0 seconds
       probe: probeAudioMedia,
@@ -375,7 +372,7 @@ describe.runIf(hasFfmpeg)('run-audio (ffmpeg integration)', () => {
     };
 
     const plan = await planAudio({
-      assets: [withFile(loopSegmentAsset)],
+      assets: [loopSegmentAsset],
       fps: 30,
       range: { from: 45, to: 105 }, // 2.0 seconds duration across 2 loop cycles
       probe: probeAudioMedia,
@@ -421,7 +418,7 @@ describe.runIf(hasFfmpeg)('run-audio (ffmpeg integration)', () => {
     };
 
     const plan = await planAudio({
-      assets: [withFile(trimAsset)],
+      assets: [trimAsset],
       fps: 30,
       range: { from: 0, to: 15 }, // 0.5s total duration
       probe: probeAudioMedia,
@@ -454,7 +451,7 @@ describe.runIf(hasFfmpeg)('run-audio (ffmpeg integration)', () => {
     }
 
     const plan = await planAudio({
-      assets: assets.map(withFile),
+      assets,
       fps: 30,
       range: { from: 0, to: 100 },
       probe: probeAudioMedia,

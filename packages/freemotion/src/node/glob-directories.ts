@@ -36,7 +36,7 @@ export function findGlobs(code: string): Glob[] {
     return [...patterns!.matchAll(COMMENT_OR_STRING)]
       .flatMap(([, single, double, template]) => single ?? double ?? template ?? [])
       .filter(pattern => !pattern.startsWith('!'))
-      .map(pattern => ({ pattern, ...(base && { base }) }));
+      .map(pattern => ({ pattern, base }));
   });
 }
 
