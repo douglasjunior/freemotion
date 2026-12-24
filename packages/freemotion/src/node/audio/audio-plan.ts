@@ -34,6 +34,7 @@ export type EnvelopeFile = {
 
 export type AudioPass = {
   readonly args: readonly string[];
+  /** Filtergraph too long for the command line. Not in `args`: the option depends on the ffmpeg version. */
   readonly filterComplexScript?: {
     readonly path: string;
     readonly content: string;
@@ -365,7 +366,6 @@ export async function planAudio({
     if (fullFilterComplex.length > 2048) {
       const scriptPath = join(tempDir, `filter_${passName}.txt`);
       filterComplexScript = { path: scriptPath, content: fullFilterComplex };
-      args.push('-filter_complex_script', scriptPath);
     } else {
       args.push('-filter_complex', fullFilterComplex);
     }
@@ -471,7 +471,6 @@ export async function planAudio({
   if (finalFilterComplex.length > 2048) {
     const scriptPath = join(tempDir, 'filter_combiner.txt');
     combinerScript = { path: scriptPath, content: finalFilterComplex };
-    combinerArgs.push('-filter_complex_script', scriptPath);
   } else {
     combinerArgs.push('-filter_complex', finalFilterComplex);
   }

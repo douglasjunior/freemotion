@@ -185,6 +185,17 @@ describe('Audio rendering pipeline e2e', () => {
     expect(startRms).toBeGreaterThan(0.5);
   });
 
+  it('mixes many tracks at once', async () => {
+    const output = join(OUT, 'ManyAudios.mp4');
+    const { code, stderr } = await run(['render', 'ManyAudios', '--entry', 'src/audio.tsx', '-o', output], FIXTURE);
+    expect(code, stderr).toBe(0);
+
+    const pcm = readPcmMono(output);
+    // Silent until the first track starts, on frame 15; every track is playing from frame 22 on.
+    expect(computeRms(pcm, 0, 20000)).toBeLessThan(0.01);
+    expect(computeRms(pcm, 36000, 47000)).toBeGreaterThan(0.1);
+  });
+
   it('fails with a fatal error when an audio file is missing', async () => {
     const output = join(OUT, 'MissingAudio.mp4');
     const { code, stderr } = await run(

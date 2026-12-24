@@ -25,6 +25,17 @@ const SfxNegative = () => (
   </AbsoluteFill>
 );
 
+/** Enough tracks for a filtergraph that ffmpeg has to read from a file. */
+const ManyAudios = () => (
+  <AbsoluteFill style={{ backgroundColor: '#112233' }}>
+    {Array.from({ length: 32 }, (_, i) => (
+      <Sequence key={i} from={15 + (i % 8)}>
+        <Audio src={staticFile('clips/tone.wav')} volume={0.03} />
+      </Sequence>
+    ))}
+  </AbsoluteFill>
+);
+
 const NoAudio = () => (
   <AbsoluteFill style={{ backgroundColor: '#ff0000' }} />
 );
@@ -49,6 +60,7 @@ export default [
   defineComposition({ ...size, id: 'NarrationAudio', component: NarrationAudio, durationInFrames: 60 }),
   defineComposition({ ...size, id: 'MusicEnvelope', component: MusicEnvelope, durationInFrames: 90 }),
   defineComposition({ ...size, id: 'SfxNegative', component: SfxNegative, durationInFrames: 30 }),
+  defineComposition({ ...size, id: 'ManyAudios', component: ManyAudios, durationInFrames: 30 }),
   defineComposition({ ...size, id: 'NoAudio', component: NoAudio, durationInFrames: 30 }),
   defineComposition({ ...size, id: 'VideoWithAudio', component: VideoWithAudio, durationInFrames: 30 }),
   defineComposition({ ...size, id: 'MissingAudio', component: MissingAudio, durationInFrames: 30 }),

@@ -1,7 +1,8 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { extname, join } from 'node:path';
+import { promisify } from 'node:util';
 
 
 export type VideoFormat = 'mp4' | 'webm' | 'mov' | 'gif';
@@ -219,4 +220,20 @@ export async function assertFfmpeg(binary: string): Promise<void> {
     });
     child.on('close', () => resolve());
   });
+}
+
+/** What `ffmpeg -version` prints. */
+export async function readFfmpegVersion(binary: string): Promise<string> {
+  const { stdout } = await promisify(execFile)(binary, ['-version']);
+  return stdout;
+}
+
+/**
+ * The option that reads a complex filtergraph from a file, given the output of `ffmpeg -version`.
+ * ffmpeg 7.0 (libavutil 59) added `-/option <file>` and 9.0 removed `-filter_complex_script`. Going
+ * by libavutil also works for git builds, which print a commit instead of a version number.
+ */
+export function filterGraphFileOption(version: string): '-/filter_complex' | '-filter_complex_script' {
+  const libavutil = /^libavutil\s+(\d+)\./m.exec(version)?.[1];
+  return libavutil && Number(libavutil) < 59 ? '-filter_complex_script' : '-/filter_complex';
 }

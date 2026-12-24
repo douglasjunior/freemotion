@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import { open, rm, stat, writeFile } from 'node:fs/promises';
 
+import { filterGraphFileOption, readFfmpegVersion } from '../ffmpeg.js';
+
 import type { AudioPlan } from './audio-plan.js';
 
 
@@ -30,9 +32,11 @@ export async function mixAudio(
       );
     }
 
-    // 2. Write filter_complex_script files if present
+    // 2. Write filtergraph files if present
+    let filterGraphOption: string | undefined;
     for (const pass of plan.passes) {
       if (pass.filterComplexScript) {
+        filterGraphOption ??= filterGraphFileOption(await readFfmpegVersion(ffmpeg));
         await writeFile(pass.filterComplexScript.path, pass.filterComplexScript.content, 'utf8');
       }
     }
@@ -40,7 +44,10 @@ export async function mixAudio(
     // 3. Execute all passes in sequence
     for (let passIdx = 0; passIdx < plan.passes.length; passIdx++) {
       const pass = plan.passes[passIdx]!;
-      const fullArgs = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...pass.args];
+      const filterGraphArgs = filterGraphOption && pass.filterComplexScript
+        ? [filterGraphOption, pass.filterComplexScript.path]
+        : [];
+      const fullArgs = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...filterGraphArgs, ...pass.args];
       await new Promise<void>((resolve, reject) => {
         const proc = spawn(ffmpeg, fullArgs, {
           stdio: ['ignore', 'ignore', 'pipe'],
