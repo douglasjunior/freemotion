@@ -1,5 +1,7 @@
 name: CI
 
+# Pull requests only run the tests of the areas they affect (`.github/scripts/changed-areas.sh`); a push
+# to main runs them all. The jobs always run, because the branch rules require their checks by name.
 on:
   push:
     branches: [main]
@@ -11,6 +13,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Find the affected test areas
+        id: changes
+        run: |
+          areas=$(.github/scripts/changed-areas.sh)
+          echo "Areas: ${areas:-none}"
+          echo "areas=$areas" >> "$GITHUB_OUTPUT"
       - run: corepack enable
       - uses: actions/setup-node@v4
         with:
@@ -19,7 +29,18 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm ts
-      - run: pnpm test
+      - name: Install ffmpeg
+        if: contains(steps.changes.outputs.areas, 'back-end') || contains(steps.changes.outputs.areas, 'cli')
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Unit tests (front-end)
+        if: contains(steps.changes.outputs.areas, 'front-end')
+        run: pnpm --filter freemotion run test --project front-end
+      - name: Unit tests (back-end and CLI)
+        if: contains(steps.changes.outputs.areas, 'back-end') || contains(steps.changes.outputs.areas, 'cli')
+        run: pnpm --filter freemotion run test --project node
+      - name: Unit tests (three)
+        if: contains(steps.changes.outputs.areas, 'three')
+        run: pnpm --filter @free-motion/three run test
 
   e2e:
     name: End-to-end (${{ matrix.os }})
@@ -30,6 +51,14 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Find the affected test areas
+        id: changes
+        run: |
+          areas=$(.github/scripts/changed-areas.sh)
+          echo "Areas: ${areas:-none}"
+          echo "areas=$areas" >> "$GITHUB_OUTPUT"
       - run: corepack enable
       - uses: actions/setup-node@v4
         with:
@@ -37,8 +66,23 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Install ffmpeg
+        if: steps.changes.outputs.areas != ''
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get update && sudo apt-get install -y ffmpeg; else brew install ffmpeg; fi
       - name: Install Chromium headless shell
+        if: steps.changes.outputs.areas != ''
         run: pnpm --filter freemotion exec playwright-core install --with-deps chromium-headless-shell
-      - run: pnpm test:e2e
+      - run: pnpm build
+        if: steps.changes.outputs.areas != ''
+      - name: End-to-end tests (front-end)
+        if: contains(steps.changes.outputs.areas, 'front-end')
+        run: pnpm --filter freemotion exec vitest run --config vitest.config.e2e.ts --project front-end
+      - name: End-to-end tests (back-end)
+        if: contains(steps.changes.outputs.areas, 'back-end')
+        run: pnpm --filter freemotion exec vitest run --config vitest.config.e2e.ts --project back-end
+      - name: End-to-end tests (CLI)
+        if: contains(steps.changes.outputs.areas, 'cli')
+        run: pnpm --filter freemotion exec vitest run --config vitest.config.e2e.ts --project cli
+      - name: End-to-end tests (three)
+        if: contains(steps.changes.outputs.areas, 'three')
+        run: pnpm --filter freemotion exec vitest run --config vitest.config.e2e.ts --project three

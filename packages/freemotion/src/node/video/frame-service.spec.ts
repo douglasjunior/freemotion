@@ -117,7 +117,8 @@ describe.runIf(hasFfmpeg)('FrameService with real ffmpeg', () => {
     testVideoPath = join(tmpDir, 'test.mp4');
     testVideo60FpsPath = join(tmpDir, 'test60.mp4');
 
-    // Generate 4-second 30 fps video (120 frames total)
+    // Generate 10-second 30 fps video (300 frames total). Decoders read ahead by as many frames as fit
+    // in one chunk of the pipe (dozens, at this size), so tests that expect a seek jump much further.
     spawnSync('ffmpeg', [
       '-hide_banner',
       '-loglevel',
@@ -128,7 +129,7 @@ describe.runIf(hasFfmpeg)('FrameService with real ffmpeg', () => {
       '-i',
       'testsrc2=size=64x64:rate=30',
       '-t',
-      '4',
+      '10',
       testVideoPath,
     ]);
 
@@ -203,9 +204,9 @@ describe.runIf(hasFfmpeg)('FrameService with real ffmpeg', () => {
     expect(f5.frameIndex).toBe(5);
     expect(spawnCount).toBe(1);
 
-    // Large jump forward: Frame 90 (jump of 75 frames > 2s = 60 frames) -> should spawn new seek
-    const f90 = await service.getFrame({ src: testVideoPath, time: 90 / 30 });
-    expect(f90.frameIndex).toBe(90);
+    // Large jump forward: Frame 270 (jump of 255 frames > 2s = 60 frames) -> should spawn new seek
+    const f270 = await service.getFrame({ src: testVideoPath, time: 270 / 30 });
+    expect(f270.frameIndex).toBe(270);
     expect(spawnCount).toBe(2);
 
     await service.close();
@@ -225,8 +226,8 @@ describe.runIf(hasFfmpeg)('FrameService with real ffmpeg', () => {
     await service.getFrame({ src: testVideoPath, time: 20 / 30 });
     expect(spawnCount).toBe(1);
 
-    // Request frame 90 (jump of 70 frames > 2s forces new decoder at 90)
-    await service.getFrame({ src: testVideoPath, time: 90 / 30 });
+    // Request frame 270 (jump of 250 frames > 2s forces new decoder at 270)
+    await service.getFrame({ src: testVideoPath, time: 270 / 30 });
     expect(spawnCount).toBe(2);
 
     // Request frame 0 (backwards, not in cache, prior to all decoders) -> new seek!

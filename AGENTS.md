@@ -72,6 +72,8 @@ packages/three/               # @free-motion/three (ThreeCanvas)
 - Style is enforced by ESLint with `@stylistic` (no Prettier). Run `pnpm lint:fix` before committing.
 - Public API changes go together with the README (API table, examples) and tests.
 - Unit tests live next to the code as `*.spec.ts(x)` and run in Node; React output is checked with `renderToStaticMarkup`. Anything that needs Chromium or ffmpeg belongs in `test/*.e2e-spec.ts`, which runs against `dist/`.
+- Tests never wait for a fixed time (`sleep`, `waitForTimeout`, forced delays): wait for the condition with `waitFor`, `act`, `find*` or Playwright's locators.
+- CI runs only the test areas a pull request affects: `front-end`, `back-end`, `cli` and `three`. `.github/scripts/changed-areas.sh` maps paths to areas; a path it does not know runs everything.
 - Error messages are written for the user of the CLI: say what is wrong and what to do.
 
 ## Commands
