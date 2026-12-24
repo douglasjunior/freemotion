@@ -13,8 +13,11 @@ import { REPO, run } from './helpers.js';
 const WORKSPACE = mkdtempSync(join(tmpdir(), 'freemotion-three-install-'));
 const PROJECT = join(WORKSPACE, 'app');
 
+// On Windows, npm and pnpm are .cmd files, which only a shell can start.
+const shell = process.platform === 'win32';
+
 const pack = (dir: string) => {
-  execFileSync('pnpm', ['pack', '--pack-destination', WORKSPACE], { cwd: dir, stdio: 'ignore' });
+  execFileSync('pnpm', ['pack', '--pack-destination', WORKSPACE], { cwd: dir, stdio: 'ignore', shell });
 };
 
 const tarball = (prefix: string) => join(WORKSPACE, readdirSync(WORKSPACE).find(file => file.startsWith(prefix) && file.endsWith('.tgz'))!);
@@ -28,9 +31,9 @@ it('opens a <ThreeCanvas> composition in the studio of a new project', async () 
   pack(REPO);
   pack(join(REPO, '../three'));
   execFileSync('npm', [
-    'install', tarball('freemotion-'), tarball('free-motion-three-'), 'three', '@react-three/fiber@^9',
+    'install', tarball('freemotion-'), tarball('free-motion-three-'), 'three', '@react-three/fiber@9',
     '--ignore-scripts', '--no-audit', '--no-fund', '--loglevel', 'error',
-  ], { cwd: PROJECT, stdio: 'inherit' });
+  ], { cwd: PROJECT, stdio: 'inherit', shell });
 
   writeFileSync(join(PROJECT, 'src/Cube.tsx'), `import { ThreeCanvas } from '@free-motion/three';
 import { useCurrentFrame, useVideoConfig } from 'freemotion';

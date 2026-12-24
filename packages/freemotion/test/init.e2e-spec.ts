@@ -31,7 +31,7 @@ describe('freemotion init', () => {
   it('builds the scroll-driven page', () => {
     // What `npm install` would do: put the package in the project's node_modules.
     mkdirSync(join(PROJECT, 'node_modules'), { recursive: true });
-    symlinkSync(REPO, join(PROJECT, 'node_modules/freemotion'), 'dir');
+    symlinkSync(REPO, join(PROJECT, 'node_modules/freemotion'), 'junction');
     execFileSync(process.execPath, [join(REPO, 'node_modules/vite/bin/vite.js'), 'build', 'page', '--logLevel', 'error'], { cwd: PROJECT });
     expect(existsSync(join(PROJECT, 'page/dist/index.html'))).toBe(true);
     expect(readdirSync(join(PROJECT, 'page/dist/assets')).some(file => file.endsWith('.js'))).toBe(true);
