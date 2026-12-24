@@ -4,7 +4,7 @@ import { addTimelineEntry, getTimelineSnapshot, subscribeTimeline } from './time
 it('publishes stable snapshots and removes entries', () => {
   const listener = vi.fn();
   const unsubscribe = subscribeTimeline(listener);
-  const entry = { id: 'test', name: 'Scene', from: 4, durationInFrames: 10, depth: 0 };
+  const entry = { id: 'test', name: 'Scene', from: 4, to: 14, depth: 0 };
   const remove = addTimelineEntry(entry);
   const snapshot = getTimelineSnapshot();
   expect(snapshot).toContainEqual(entry);

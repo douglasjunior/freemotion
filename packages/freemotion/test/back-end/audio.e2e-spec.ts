@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -338,5 +340,56 @@ describe('Audio rendering pipeline e2e', () => {
 
     const activeRms = computeRms(pcm, 50400, 86400);
     expect(activeRms).toBeGreaterThan(0.5);
+  });
+
+  describe('remote audio', () => {
+    // Like a signed URL: without the exact path and query, there is no file.
+    const path = '/my%20tone.wav?token=a%2Fb';
+    const server = createServer((req, res) => {
+      if (req.url === path) {
+        res.end(readFileSync(TONE_WAV));
+      } else if (req.url === '/login') {
+        res.end('<html>Sign in</html>');
+      } else {
+        res.writeHead(403).end();
+      }
+    });
+    let origin: string;
+
+    beforeAll(async () => {
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    });
+
+    afterAll(() => {
+      server.close();
+    });
+
+    const render = (src: string, output: string, ...args: string[]) =>
+      run(['render', 'RemoteAudio', '--entry', 'src/audio.tsx', '--props', JSON.stringify({ src }), '-o', output, ...args], FIXTURE);
+
+    it('mixes audio from a URL', async () => {
+      const output = join(OUT, 'RemoteAudio.mp4');
+      const { code, stderr } = await render(`${origin}${path}`, output);
+      expect(code, stderr).toBe(0);
+      expect(computeRms(readPcmMono(output), 4800, 43200)).toBeGreaterThan(0.5);
+    });
+
+    it('fails when the URL can not be downloaded', async () => {
+      const { code, stderr } = await render(`${origin}/other.wav`, join(OUT, 'RemoteAudioError.mp4'));
+      expect(code).toBe(1);
+      expect(stderr).toContain(`could not download "${origin}/other.wav": HTTP 403 Forbidden`);
+    });
+
+    it('fails when the URL answers with something else', async () => {
+      const { code, stderr } = await render(`${origin}/login`, join(OUT, 'RemoteAudioPage.mp4'));
+      expect(code).toBe(1);
+      expect(stderr).toContain(`"${origin}/login" is not an audio file`);
+    });
+
+    it('downloads nothing when the video is muted', async () => {
+      const { code, stderr } = await render(`${origin}/other.wav`, join(OUT, 'RemoteAudioMuted.mp4'), '--muted');
+      expect(code, stderr).toBe(0);
+    });
   });
 });

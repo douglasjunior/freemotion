@@ -21,6 +21,7 @@ const AREAS_BY_PATH = {
   'packages/freemotion/src/studio/keys.': ['front-end', 'three'],
   'packages/freemotion/src/studio/main.': ['front-end', 'three'],
   'packages/freemotion/src/studio/studio.': ['front-end', 'three'],
+  'packages/freemotion/src/studio/theme.': ['front-end', 'three'],
   'packages/freemotion/src/studio/timeline': ['front-end', 'three'],
   'packages/freemotion/src/node/audio/': ['back-end'],
   'packages/freemotion/src/node/video/': ['back-end'],

@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import { isAbsolute, relative, resolve } from 'node:path';
 
+import { isRemoteUrl } from '../../shared/remote-url.js';
 import type { MemoryMonitor } from '../memory.js';
 
 import { FrameService } from './frame-service.js';
@@ -69,7 +70,7 @@ export async function startVideoFrameServer(options: VideoServerOptions): Promis
       return;
     }
 
-    if (src.startsWith('http://') || src.startsWith('https://')) {
+    if (isRemoteUrl(src)) {
       res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end(
         'freemotion: remote video URLs are not supported by the frame server. '

@@ -1,3 +1,4 @@
+import { isRemoteUrl } from '../shared/remote-url.js';
 import type { AudioAsset, AudioVolumeEntry } from '../shared/render-api.js';
 
 
@@ -28,21 +29,12 @@ export type RegisterAudioOptions = {
  * - Decodes percent-encoded characters (e.g. "my%20song.mp3" -> "my song.mp3").
  * - Strips query parameters (?...) and hash fragments (#...).
  * - Strips leading slashes for local paths.
- * - For absolute remote URLs (e.g. "https://host/path"), preserves protocol and host.
+ *
+ * Remote URLs stay as they are: servers may need the exact path and query, as signed URLs do.
  */
 export function cleanAudioSrc(src: string): string {
-  const match = src.match(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/?#]+/);
-  if (match) {
-    const origin = match[0];
-    const rest = src.slice(origin.length);
-    const [path] = rest.split(/[?#]/);
-    let decoded = path ?? '';
-    try {
-      decoded = decodeURIComponent(decoded);
-    } catch {
-      // Keep original if decoding fails
-    }
-    return `${origin}/${decoded.replace(/^\/+/, '')}`;
+  if (isRemoteUrl(src)) {
+    return src;
   }
 
   const [path] = src.split(/[?#]/);

@@ -45,6 +45,12 @@ const MissingAudio = () => (
   </AbsoluteFill>
 );
 
+const RemoteAudio = ({ src }: { src: string }) => (
+  <AbsoluteFill style={{ backgroundColor: '#112233' }}>
+    <Audio src={src} />
+  </AbsoluteFill>
+);
+
 export default [
   defineComposition({ ...size, id: 'NarrationAudio', component: NarrationAudio, durationInFrames: 60 }),
   defineComposition({ ...size, id: 'MusicEnvelope', component: MusicEnvelope, durationInFrames: 90 }),
@@ -52,4 +58,5 @@ export default [
   defineComposition({ ...size, id: 'NoAudio', component: NoAudio, durationInFrames: 30 }),
   defineComposition({ ...size, id: 'VideoWithAudio', component: VideoWithAudio, durationInFrames: 30 }),
   defineComposition({ ...size, id: 'MissingAudio', component: MissingAudio, durationInFrames: 30 }),
+  defineComposition({ ...size, id: 'RemoteAudio', component: RemoteAudio, durationInFrames: 30, defaultProps: { src: '' } }),
 ];

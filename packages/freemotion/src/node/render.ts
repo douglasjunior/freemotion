@@ -2,13 +2,13 @@ import { existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { Browser, CDPSession, Page } from 'playwright-core';
 import { build, mergeConfig, preview, type InlineConfig } from 'vite';
 
 import { RENDER_API_GLOBAL, type AudioAsset, type CompositionMeta } from '../shared/render-api.js';
 
-import { AudioCollector, audioEncodeArgs, mixAudio, planAudio, probeAudioMedia, type AudioProbeInfo } from './audio/index.js';
+import { AudioCollector, audioEncodeArgs, locateAudio, mixAudio, planAudio, probeAudioMedia, type AudioProbeInfo } from './audio/index.js';
 import { launchBrowser } from './browser.js';
 import { bundleCachePlugin, createStagingDir, isBundleCacheValid, publishBundle, resolveBundleCacheDir } from './bundle-cache.js';
 import { startEncoder } from './encoder.js';
@@ -145,17 +145,6 @@ async function moveFile(source: string, destination: string): Promise<void> {
       throw error;
     }
   }
-}
-
-export function resolveAssetSrc(src: string, publicDir: string): string {
-  if (src.startsWith('http://') || src.startsWith('https://')) {
-    return src;
-  }
-  if (isAbsolute(src)) {
-    return src;
-  }
-  const cleanPath = src.replace(/^\/+/, '');
-  return resolve(publicDir, cleanPath);
 }
 
 type Tab = {
@@ -370,12 +359,6 @@ async function addAudio(session: Session, job: RenderJob & { readonly format: Co
   readonly tempDir: string;
 }): Promise<void> {
   const { options, reporter } = session;
-  const isMuted = Boolean(options.muted);
-  const resolvedAssets = assets.map(asset => ({
-    ...asset,
-    src: resolveAssetSrc(asset.src, session.publicDir),
-  }));
-
   const probeCache = new Map<string, AudioProbeInfo | undefined>();
   const probe = async (src: string) => {
     let info = probeCache.get(src);
@@ -386,15 +369,20 @@ async function addAudio(session: Session, job: RenderJob & { readonly format: Co
     return info;
   };
 
+  const localAssets = await locateAudio(options.muted ? [] : assets, {
+    publicDir: session.publicDir,
+    downloadDir: tempDir,
+    probe,
+    onDownload: url => options.log.progress(`${job.id} · downloading ${url}`),
+  });
+
   let hasAudio = false;
-  if (!isMuted) {
-    for (const asset of resolvedAssets) {
-      if (asset.volumes.length === 0) continue;
-      const info = await probe(asset.src);
-      if (info?.hasAudio) {
-        hasAudio = true;
-        break;
-      }
+  for (const asset of localAssets) {
+    if (asset.volumes.length === 0) continue;
+    const info = await probe(asset.src);
+    if (info?.hasAudio) {
+      hasAudio = true;
+      break;
     }
   }
 
@@ -404,7 +392,7 @@ async function addAudio(session: Session, job: RenderJob & { readonly format: Co
 
   await mkdir(dirname(job.output), { recursive: true });
 
-  if (isMuted || !hasAudio) {
+  if (!hasAudio) {
     if (options.silentAudio) {
       reporter.event({ phase: 'mux', id: job.id });
       await runFfmpeg(session.ffmpeg, [
@@ -424,7 +412,7 @@ async function addAudio(session: Session, job: RenderJob & { readonly format: Co
     const step = options.everyNthFrame ?? 1;
     const range = { from: frames[0]!, to: frames[0]! + frames.length * step };
     const plan = await planAudio({
-      assets: resolvedAssets,
+      assets: localAssets,
       fps,
       range,
       step,
