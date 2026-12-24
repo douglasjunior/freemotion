@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -10,11 +11,16 @@ import { REPO, run } from '../helpers.js';
 // Inside the monorepo the packages are workspace links, which Vite never pre-bundles, so this
 // installs the packed tarballs with npm into a project created by `freemotion init`, outside the
 // repository, the way users get them.
-const WORKSPACE = mkdtempSync(join(tmpdir(), 'freemotion-three-install-'));
+// The real path matters on Windows: the temporary folder may come as a short name (`RUNNER~1`), and
+// Vite's dev server refuses to serve files from those.
+const WORKSPACE = realpathSync.native(mkdtempSync(join(tmpdir(), 'freemotion-three-install-')));
 const PROJECT = join(WORKSPACE, 'app');
 
+// On Windows, npm and pnpm are .cmd files, which only a shell can start.
+const shell = process.platform === 'win32';
+
 const pack = (dir: string) => {
-  execFileSync('pnpm', ['pack', '--pack-destination', WORKSPACE], { cwd: dir, stdio: 'ignore' });
+  execFileSync('pnpm', ['pack', '--pack-destination', WORKSPACE], { cwd: dir, stdio: 'ignore', shell });
 };
 
 const tarball = (prefix: string) => join(WORKSPACE, readdirSync(WORKSPACE).find(file => file.startsWith(prefix) && file.endsWith('.tgz'))!);
@@ -28,9 +34,9 @@ it('opens a <ThreeCanvas> composition in the studio of a new project', async () 
   pack(REPO);
   pack(join(REPO, '../three'));
   execFileSync('npm', [
-    'install', tarball('freemotion-'), tarball('free-motion-three-'), 'three', '@react-three/fiber@^9',
+    'install', tarball('freemotion-'), tarball('free-motion-three-'), 'three', '@react-three/fiber@9',
     '--ignore-scripts', '--no-audit', '--no-fund', '--loglevel', 'error',
-  ], { cwd: PROJECT, stdio: 'inherit' });
+  ], { cwd: PROJECT, stdio: 'inherit', shell });
 
   writeFileSync(join(PROJECT, 'src/Cube.tsx'), `import { ThreeCanvas } from '@free-motion/three';
 import { useCurrentFrame, useVideoConfig } from 'freemotion';
@@ -73,6 +79,9 @@ export const Cube = () => {
     expect(errors).toEqual([]);
   } finally {
     await browser?.close();
-    child.kill();
+    if (child.exitCode === null) {
+      child.kill();
+      await once(child, 'exit'); // Windows does not delete the folder of a running program.
+    }
   }
 }, 600_000);

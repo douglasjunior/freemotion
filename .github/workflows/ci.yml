@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -57,8 +57,13 @@ jobs:
         run: node .github/scripts/select-tests.js | tee -a "$GITHUB_OUTPUT"
       - name: Install ffmpeg
         if: steps.tests.outputs.needed == 'true'
+        shell: bash
         run: |
-          if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get update && sudo apt-get install -y ffmpeg; else brew install ffmpeg; fi
+          case "$RUNNER_OS" in
+            Linux) sudo apt-get update && sudo apt-get install -y ffmpeg ;;
+            macOS) brew install ffmpeg ;;
+            Windows) choco install ffmpeg -y --no-progress ;;
+          esac
       - name: Install Chromium headless shell
         if: steps.tests.outputs.needed == 'true'
         run: pnpm --filter freemotion exec playwright-core install --with-deps chromium-headless-shell
