@@ -389,7 +389,7 @@ Everything is exported from `freemotion`.
 | `usePremounting()` | Whether the component is mounted early before its window to preload assets. |
 | `useVideoConfig()` | `{ fps, width, height, durationInFrames }` of the composition. |
 | `interpolate(input, inputRange, outputRange, options?)` | Maps a value between ranges, segment by segment, with `easing` and `extrapolateLeft`/`extrapolateRight` (`'extend'`, `'clamp'`, `'identity'` or `'wrap'`). |
-| `spring({ frame, fps, config?, from?, to?, delay? })` | A physical spring from `from` to `to`. `config`: `damping` (10), `mass` (1), `stiffness` (100), `overshootClamping` (false). |
+| `spring({ frame, fps, config?, from?, to?, delay?, durationInFrames? })` | A physical spring from `from` to `to`. `config`: `damping` (10), `mass` (1), `stiffness` (100), `overshootClamping` (false). `durationInFrames` stretches or shrinks the movement to settle (within 0.5% of the travel) that many frames after `delay`. |
 | `Easing` | `linear`, `ease`, `quad`, `cubic`, `poly(n)`, `sin`, `circle`, `exp`, `elastic(b)`, `back(s)`, `bounce`, `bezier(x1, y1, x2, y2)` and the modifiers `in`, `out`, `inOut`. |
 | `<AbsoluteFill>` | A full-size, absolutely positioned flex column. The basic layer. |
 | `<Sequence from durationInFrames name? premountFor? layout>` | Shifts time for its children, optionally preloading before `from` with `premountFor`. |
