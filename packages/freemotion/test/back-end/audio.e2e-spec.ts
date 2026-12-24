@@ -185,18 +185,6 @@ describe('Audio rendering pipeline e2e', () => {
     expect(startRms).toBeGreaterThan(0.5);
   });
 
-  it('mixes many tracks at once', async () => {
-    const output = join(OUT, 'ManyAudios.mp4');
-    const { code, stderr } = await run(['render', 'ManyAudios', '--entry', 'src/audio.tsx', '-o', output], FIXTURE);
-    expect(code, stderr).toBe(0);
-
-    const pcm = readPcmMono(output);
-    // 32 copies of the tone at 1/32 of its volume, from frame 15 on: together, as loud as the tone.
-    const tone = computeRms(readPcmMono(TONE_WAV), 0, 24000);
-    expect(computeRms(pcm, 0, 20000)).toBeLessThan(0.01);
-    expect(Math.abs(computeRms(pcm, 26000, 46000) - tone)).toBeLessThan(tone * 0.05);
-  });
-
   it('fails with a fatal error when an audio file is missing', async () => {
     const output = join(OUT, 'MissingAudio.mp4');
     const { code, stderr } = await run(

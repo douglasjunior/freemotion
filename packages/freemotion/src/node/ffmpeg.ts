@@ -200,10 +200,14 @@ export function resolveFfmpeg(root: string, explicit?: string): string {
   return 'ffmpeg';
 }
 
-/** Fails with install instructions when ffmpeg can't be started. */
-export async function assertFfmpeg(binary: string): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(binary, ['-version'], { stdio: 'ignore' });
+/** What `ffmpeg -version` prints. Fails with install instructions when ffmpeg can't be started. */
+export function readFfmpegVersion(binary: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(binary, ['-version'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    let output = '';
+    child.stdout.on('data', (chunk: Buffer) => {
+      output += chunk;
+    });
     child.on('error', (error: NodeJS.ErrnoException) => {
       reject(error.code === 'ENOENT'
         ? new Error([
@@ -217,19 +221,13 @@ export async function assertFfmpeg(binary: string): Promise<void> {
         ].join('\n'))
         : error);
     });
-    child.on('close', () => resolve());
+    child.on('close', () => resolve(output));
   });
 }
 
-/** What `ffmpeg -version` prints. */
-export function readFfmpegVersion(binary: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(binary, ['-version'], { stdio: ['ignore', 'pipe', 'ignore'] });
-    let output = '';
-    child.stdout.on('data', (chunk: Buffer) => (output += chunk));
-    child.on('error', error => reject(new Error(`freemotion: could not start ffmpeg ("${binary}"): ${error.message}`)));
-    child.on('close', () => resolve(output));
-  });
+/** Fails with install instructions when ffmpeg can't be started. */
+export async function assertFfmpeg(binary: string): Promise<void> {
+  await readFfmpegVersion(binary);
 }
 
 /**

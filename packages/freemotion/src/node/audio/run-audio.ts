@@ -3,13 +3,18 @@ import { open, rm, stat, writeFile } from 'node:fs/promises';
 
 import { filterGraphFileOption, readFfmpegVersion } from '../ffmpeg.js';
 
-import type { AudioPlan } from './audio-plan.js';
+import type { AudioPass, AudioPlan } from './audio-plan.js';
 
 
 export type MixAudioOptions = {
   readonly ffmpeg?: string;
   readonly cleanup?: boolean;
 };
+
+/** ffmpeg reads the filtergraph from a file, because with many tracks it does not fit in a command line. */
+function filterGraphPath(pass: AudioPass): string {
+  return `${pass.outputPath}.filtergraph`;
+}
 
 /**
  * Executes planned audio passes in sequence with ffmpeg.
@@ -32,10 +37,10 @@ export async function mixAudio(
       );
     }
 
-    // 2. Write filtergraph files if present
+    // 2. Write filtergraph files
     for (const pass of plan.passes) {
-      if (pass.filterGraphFile) {
-        await writeFile(pass.filterGraphFile.path, pass.filterGraphFile.content, 'utf8');
+      if (pass.filterGraph) {
+        await writeFile(filterGraphPath(pass), pass.filterGraph);
       }
     }
 
@@ -43,7 +48,7 @@ export async function mixAudio(
     const filterGraphOption = filterGraphFileOption(await readFfmpegVersion(ffmpeg));
     for (let passIdx = 0; passIdx < plan.passes.length; passIdx++) {
       const pass = plan.passes[passIdx]!;
-      const filterGraphArgs = pass.filterGraphFile ? [filterGraphOption, pass.filterGraphFile.path] : [];
+      const filterGraphArgs = pass.filterGraph ? [filterGraphOption, filterGraphPath(pass)] : [];
       const fullArgs = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...filterGraphArgs, ...pass.args];
       await new Promise<void>((resolve, reject) => {
         const proc = spawn(ffmpeg, fullArgs, {
@@ -111,9 +116,7 @@ export async function mixAudio(
         await rm(envFile.path, { force: true }).catch(() => undefined);
       }
       for (const pass of plan.passes) {
-        if (pass.filterGraphFile) {
-          await rm(pass.filterGraphFile.path, { force: true }).catch(() => undefined);
-        }
+        await rm(filterGraphPath(pass), { force: true }).catch(() => undefined);
       }
       if (plan.passes.length > 1) {
         for (let i = 0; i < plan.passes.length - 1; i++) {

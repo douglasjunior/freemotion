@@ -34,11 +34,8 @@ export type EnvelopeFile = {
 
 export type AudioPass = {
   readonly args: readonly string[];
-  /** Filtergraph too long for the command line. Not in `args`: the option depends on the ffmpeg version. */
-  readonly filterGraphFile?: {
-    readonly path: string;
-    readonly content: string;
-  };
+  /** The filters that mix the inputs. Not in `args`, because how to pass it depends on the ffmpeg version. */
+  readonly filterGraph?: string;
   readonly outputPath: string;
 };
 
@@ -252,7 +249,6 @@ export async function planAudio({
   const buildPass = (
     passAssets: readonly PreparedAsset[],
     outputPath: string,
-    passName: string,
     isFinal: boolean,
     timelineOffsetSec = 0,
     enforceDurationSec?: number,
@@ -360,16 +356,6 @@ export async function planAudio({
       mixLabel = '[out_final]';
     }
 
-    const fullFilterComplex = filterLines.join(';\n');
-
-    let filterGraphFile: { readonly path: string; readonly content: string } | undefined;
-    if (fullFilterComplex.length > 2048) {
-      const filterGraphPath = join(tempDir, `filter_${passName}.txt`);
-      filterGraphFile = { path: filterGraphPath, content: fullFilterComplex };
-    } else {
-      args.push('-filter_complex', fullFilterComplex);
-    }
-
     args.push('-map', mixLabel);
     if (isFinal) {
       args.push('-c:a', 'pcm_s16le', '-ar', String(sampleRate), '-ac', '2', '-f', 'wav', outputPath);
@@ -379,7 +365,7 @@ export async function planAudio({
 
     return {
       args,
-      filterGraphFile,
+      filterGraph: filterLines.join(';\n'),
       outputPath,
     };
   };
@@ -389,7 +375,6 @@ export async function planAudio({
     const singlePass = buildPass(
       validAssets,
       finalOutputPath,
-      'pass_final',
       true,
       0,
       totalDurationSec,
@@ -420,7 +405,6 @@ export async function planAudio({
     const batchPass = buildPass(
       chunk,
       batchPath,
-      `batch_${batchIdx}`,
       false,
       batchStartSec,
     );
@@ -466,20 +450,11 @@ export async function planAudio({
     `${finalMixLabel}atrim=duration=${finalFormattedDuration},apad=whole_dur=${finalFormattedDuration}[out_final]`,
   );
 
-  const finalFilterComplex = combinerFilterLines.join(';\n');
-  let combinerFilterGraphFile: { readonly path: string; readonly content: string } | undefined;
-  if (finalFilterComplex.length > 2048) {
-    const filterGraphPath = join(tempDir, 'filter_combiner.txt');
-    combinerFilterGraphFile = { path: filterGraphPath, content: finalFilterComplex };
-  } else {
-    combinerArgs.push('-filter_complex', finalFilterComplex);
-  }
-
   combinerArgs.push('-map', '[out_final]', '-c:a', 'pcm_s16le', '-ar', String(sampleRate), '-ac', '2', '-f', 'wav', finalOutputPath);
 
   passes.push({
     args: combinerArgs,
-    filterGraphFile: combinerFilterGraphFile,
+    filterGraph: combinerFilterLines.join(';\n'),
     outputPath: finalOutputPath,
   });
 

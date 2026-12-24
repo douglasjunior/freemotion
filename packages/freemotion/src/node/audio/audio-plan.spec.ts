@@ -111,9 +111,7 @@ describe('audio-plan', () => {
       expect(pass.args).toContain('-i');
       expect(pass.args).toContain('track.mp3');
 
-      const filterIdx = pass.args.indexOf('-filter_complex');
-      expect(filterIdx).not.toBe(-1);
-      const filterStr = pass.args[filterIdx + 1]!;
+      const filterStr = pass.filterGraph!;
 
       // adelay for frame 30 at 30 fps is 1000ms
       expect(filterStr).toContain('adelay=1000|1000');
@@ -151,7 +149,7 @@ describe('audio-plan', () => {
       });
 
       // With step=2, effectiveTo = min(60, 58 + 2) = 60 -> outputDuration = 60 / 30 = 2.0s
-      const filterStr = planWithStep.passes[0]!.args[planWithStep.passes[0]!.args.indexOf('-filter_complex') + 1]!;
+      const filterStr = planWithStep.passes[0]!.filterGraph;
       expect(filterStr).toContain('atrim=duration=2.000000');
 
       const planWithoutStep = await planAudio({
@@ -162,7 +160,7 @@ describe('audio-plan', () => {
         tempDir: '/tmp/test_audio',
       });
       // Without step, effectiveTo = min(60, 58 + 1) = 59 -> outputDuration = 59 / 30 = 1.966667s
-      const filterStrWithout = planWithoutStep.passes[0]!.args[planWithoutStep.passes[0]!.args.indexOf('-filter_complex') + 1]!;
+      const filterStrWithout = planWithoutStep.passes[0]!.filterGraph;
       expect(filterStrWithout).toContain('atrim=duration=1.966667');
     });
 
@@ -191,8 +189,7 @@ describe('audio-plan', () => {
       });
 
       const pass = plan.passes[0]!;
-      const filterIdx = pass.args.indexOf('-filter_complex');
-      const filterStr = pass.args[filterIdx + 1]!;
+      const filterStr = pass.filterGraph!;
 
       // 10 * 2 / 30 = 0.666667
       expect(filterStr).toContain('atrim=start=0.666667');
@@ -232,8 +229,7 @@ describe('audio-plan', () => {
       expect(pass.args).toContain('-f');
       expect(pass.args).toContain('f32le');
 
-      const filterIdx = pass.args.indexOf('-filter_complex');
-      const filterStr = pass.args[filterIdx + 1]!;
+      const filterStr = pass.filterGraph!;
       expect(filterStr).toContain('amultiply');
       expect(filterStr).toContain('pan=stereo|c0=c0|c1=c0');
     });
@@ -261,8 +257,7 @@ describe('audio-plan', () => {
       });
 
       const pass = plan.passes[0]!;
-      const filterIdx = pass.args.indexOf('-filter_complex');
-      const filterStr = pass.args[filterIdx + 1]!;
+      const filterStr = pass.filterGraph!;
 
       // Pre-volume chain MUST NOT have adelay
       const preVolLine = filterStr.split(';\n').find(l => l.includes('[pre_vol_0]'))!;
@@ -300,8 +295,7 @@ describe('audio-plan', () => {
       });
 
       const pass = plan.passes[0]!;
-      const filterIdx = pass.args.indexOf('-filter_complex');
-      const filterStr = pass.args[filterIdx + 1]!;
+      const filterStr = pass.filterGraph!;
 
       // The complete loop cycle (0.0s to 2.0s) MUST be fed to aloop,
       // and the modulo offset (1.0s) MUST be applied AFTER aloop so full cycles repeat correctly.
@@ -366,8 +360,7 @@ describe('audio-plan', () => {
       });
 
       const pass = plan.passes[0]!;
-      const filterIdx = pass.args.indexOf('-filter_complex');
-      const filterStr = pass.args[filterIdx + 1]!;
+      const filterStr = pass.filterGraph!;
 
       // 2.0s * 48000 sampleRate = 96000 samples
       expect(filterStr).toContain('aloop=loop=-1:size=96000');
@@ -403,8 +396,7 @@ describe('audio-plan', () => {
       });
 
       const pass = plan.passes[0]!;
-      const filterIdx = pass.args.indexOf('-filter_complex');
-      const filterStr = pass.args[filterIdx + 1]!;
+      const filterStr = pass.filterGraph!;
       expect(filterStr).toContain('amix=inputs=2:normalize=0:duration=longest');
     });
 
