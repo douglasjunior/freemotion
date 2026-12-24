@@ -78,9 +78,15 @@ describe('a page that embeds the studio', () => {
     await page.goto(`${origin}/?studio=${encodeURIComponent(`${url}${search}`)}`);
     inside = page.frameLocator('#studio');
   };
-  const connected = async (times = 1) => {
-    await page.waitForFunction(n => window.received?.ready.length >= n, times);
+  const connected = async () => {
+    await page.waitForFunction(() => window.received?.ready.length > 0);
   };
+
+  /** Writes a file and waits for the page to notice. Vite ignores a change that comes less than 50 ms after another, and then it takes a second one. */
+  const change = (file: string, content: string, isNoticed: () => boolean | undefined) => vi.waitFor(async () => {
+    writeFileSync(file, content);
+    await page.waitForFunction(isNoticed, null, { timeout: 2_000 });
+  }, { timeout: 15_000 });
 
   beforeAll(async () => {
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -364,21 +370,19 @@ describe('a page that embeds the studio', () => {
     it('connects again when the list of compositions changes', async () => {
       const source = readFileSync(ENTRY, 'utf8');
       try {
-        writeFileSync(ENTRY, source.replace('id: \'Held\'', 'id: \'Renamed\''));
-        await connected(2);
-        expect((await last('ready'))!.compositions.map(({ id }) => id)).toContain('Renamed');
+        await change(ENTRY, source.replace('id: \'Held\'', 'id: \'Renamed\''), () => (
+          window.received.ready.at(-1)?.compositions.some(({ id }) => id === 'Renamed')
+        ));
         await page.evaluate(() => window.studio.seek(4));
       } finally {
-        writeFileSync(ENTRY, source);
+        await change(ENTRY, source, () => window.received.ready.at(-1)?.compositions.some(({ id }) => id === 'Held'));
       }
-      await page.waitForFunction(() => window.received.ready.at(-1)?.compositions.some(({ id }) => id === 'Held'));
     });
 
     it('tells when the project stops compiling and when it works again', async () => {
       const source = readFileSync(ENDING, 'utf8');
       try {
-        writeFileSync(ENDING, `${source}\nconst = ;`);
-        await page.waitForFunction(() => window.received.error.at(-1)?.kind === 'build');
+        await change(ENDING, `${source}\nconst = ;`, () => window.received.error.at(-1)?.kind === 'build');
         expect((await last('error'))!.message).toContain('timeline-ending.tsx');
 
         // A change in another file does not fix this one.
@@ -388,22 +392,20 @@ describe('a page that embeds the studio', () => {
         await page.evaluate(() => window.studio.getState());
         expect(await last('error')).toMatchObject({ kind: 'build' });
       } finally {
-        writeFileSync(ENDING, source);
+        await change(ENDING, source, () => window.received.error.at(-1) === null);
       }
-      await page.waitForFunction(() => window.received.error.at(-1) === null);
     });
 
     it('does not mind a file with an error that the project no longer uses', async () => {
       const source = readFileSync(TIMELINE, 'utf8');
       const ending = readFileSync(ENDING, 'utf8');
       try {
-        writeFileSync(ENDING, `${ending}\nconst = ;`);
-        await page.waitForFunction(() => window.received.error.at(-1)?.kind === 'build');
-        writeFileSync(TIMELINE, source.replace('import { Ending } from \'./timeline-ending\';', 'const Ending = () => null;'));
-        await page.waitForFunction(() => window.received.error.at(-1) === null);
+        await change(ENDING, `${ending}\nconst = ;`, () => window.received.error.at(-1)?.kind === 'build');
+        const withoutEnding = source.replace('import { Ending } from \'./timeline-ending\';', 'const Ending = () => null;');
+        await change(TIMELINE, withoutEnding, () => window.received.error.at(-1) === null);
       } finally {
         writeFileSync(ENDING, ending);
-        writeFileSync(TIMELINE, source);
+        await change(TIMELINE, source, () => window.received.timeline.at(-1)?.sequences.some(({ name }) => name === 'Credits'));
       }
     });
 
@@ -411,13 +413,12 @@ describe('a page that embeds the studio', () => {
       const source = readFileSync(ENDING, 'utf8');
       await page.evaluate(() => window.studio.seek(12));
       try {
-        writeFileSync(ENDING, source.replace('  return (', '  if (Date.now()) throw new Error(\'It broke\');\n  return ('));
-        await page.waitForFunction(() => window.received.error.at(-1)?.kind === 'render');
+        const broken = source.replace('  return (', '  if (Date.now()) throw new Error(\'It broke\');\n  return (');
+        await change(ENDING, broken, () => window.received.error.at(-1)?.kind === 'render');
         expect(await last('error')).toMatchObject({ kind: 'render', compositionId: 'Timeline', message: 'It broke' });
       } finally {
-        writeFileSync(ENDING, source);
+        await change(ENDING, source, () => window.received.error.at(-1) === null);
       }
-      await page.waitForFunction(() => window.received.error.at(-1) === null);
     });
   });
 
@@ -429,9 +430,8 @@ describe('a page that embeds the studio', () => {
       await page.waitForFunction(() => window.received?.error.at(-1)?.kind === 'build');
       expect(await last('ready')).toMatchObject({ compositions: [], state: null });
     } finally {
-      writeFileSync(ENTRY, source);
+      await change(ENTRY, source, () => window.received.ready.at(-1)?.state !== null && window.received.error.at(-1) === null);
     }
-    await page.waitForFunction(() => window.received.ready.at(-1)?.state !== null && window.received.error.at(-1) === null);
   });
 
   it('connects to a studio that is already open, and stops when it is closed', async () => {
