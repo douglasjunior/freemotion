@@ -5,6 +5,9 @@ import type { AudioAsset } from '../../shared/render-api.js';
 import { buildAtempoFilters, planAudio } from './audio-plan.js';
 
 
+/** The source of an asset whose `src` is already the path of its file. */
+const withFile = (asset: AudioAsset) => ({ ...asset, file: asset.src });
+
 describe('audio-plan', () => {
   describe('buildAtempoFilters', () => {
     it('returns empty array for rate 1.0', () => {
@@ -45,6 +48,26 @@ describe('audio-plan', () => {
       return { hasAudio: true, duration: 60, sampleRate: 48000 };
     };
 
+    it('reads the file of an asset that has one, and names its source in the warnings', async () => {
+      const probe = vi.fn(mockProbe);
+      const asset = { startFrame: 0, trimBefore: 0, playbackRate: 1, loop: false, volumes: [[0, 1]] as const };
+      const plan = await planAudio({
+        assets: [
+          { ...asset, id: 'song', src: 'https://example.com/song.mp3', file: 'song.mp3' },
+          { ...asset, id: 'silent', src: 'https://example.com/silent.mp4', file: 'silent.mp4' },
+        ],
+        fps: 30,
+        range: { from: 0, to: 1 },
+        probe,
+        tempDir: '/tmp/test_audio',
+      });
+
+      expect(probe.mock.calls).toEqual([['song.mp3'], ['silent.mp4']]);
+      const args = plan.passes[0]!.args;
+      expect(args[args.indexOf('-i') + 1]).toBe('song.mp3');
+      expect(plan.warnings).toEqual(['freemotion: discarded audio asset "https://example.com/silent.mp4" (no audio stream found).']);
+    });
+
     it('generates silence pass when no assets are provided', async () => {
       const plan = await planAudio({
         assets: [],
@@ -71,7 +94,7 @@ describe('audio-plan', () => {
       };
 
       const plan = await planAudio({
-        assets: [asset],
+        assets: [withFile(asset)],
         fps: 30,
         range: { from: 0, to: 30 },
         probe: mockProbe,
@@ -99,7 +122,7 @@ describe('audio-plan', () => {
       };
 
       const plan = await planAudio({
-        assets: [asset],
+        assets: [withFile(asset)],
         fps: 30,
         range: { from: 0, to: 60 },
         probe: mockProbe,
@@ -142,7 +165,7 @@ describe('audio-plan', () => {
       };
 
       const planWithStep = await planAudio({
-        assets: [asset],
+        assets: [withFile(asset)],
         fps: 30,
         range: { from: 0, to: 60 },
         step: 2,
@@ -155,7 +178,7 @@ describe('audio-plan', () => {
       expect(filterStr).toContain('atrim=duration=2.000000');
 
       const planWithoutStep = await planAudio({
-        assets: [asset],
+        assets: [withFile(asset)],
         fps: 30,
         range: { from: 0, to: 60 },
         probe: mockProbe,
@@ -183,7 +206,7 @@ describe('audio-plan', () => {
       };
 
       const plan = await planAudio({
-        assets: [asset],
+        assets: [withFile(asset)],
         fps: 30,
         range: { from: 0, to: 30 },
         probe: mockProbe,
@@ -217,7 +240,7 @@ describe('audio-plan', () => {
       };
 
       const plan = await planAudio({
-        assets: [asset],
+        assets: [withFile(asset)],
         fps: 30,
         range: { from: 0, to: 30 },
         probe: mockProbe,
@@ -253,7 +276,7 @@ describe('audio-plan', () => {
       };
 
       const plan = await planAudio({
-        assets: [asset],
+        assets: [withFile(asset)],
         fps: 30,
         range: { from: 0, to: 60 },
         probe: mockProbe,
@@ -292,7 +315,7 @@ describe('audio-plan', () => {
       };
 
       const plan = await planAudio({
-        assets: [asset],
+        assets: [withFile(asset)],
         fps: 30,
         range: { from: 150, to: 210 },
         probe: mockProbe,
@@ -335,7 +358,7 @@ describe('audio-plan', () => {
       };
 
       await planAudio({
-        assets: [asset1, asset2],
+        assets: [withFile(asset1), withFile(asset2)],
         fps: 30,
         range: { from: 0, to: 30 },
         probe: countingProbe,
@@ -358,7 +381,7 @@ describe('audio-plan', () => {
       };
 
       const plan = await planAudio({
-        assets: [asset],
+        assets: [withFile(asset)],
         fps: 30,
         range: { from: 0, to: 120 },
         probe: mockProbe,
@@ -395,7 +418,7 @@ describe('audio-plan', () => {
       };
 
       const plan = await planAudio({
-        assets: [asset1, asset2],
+        assets: [withFile(asset1), withFile(asset2)],
         fps: 30,
         range: { from: 0, to: 30 },
         probe: mockProbe,
@@ -424,7 +447,7 @@ describe('audio-plan', () => {
       }
 
       const plan = await planAudio({
-        assets,
+        assets: assets.map(withFile),
         fps: 30,
         range: { from: 0, to: 100 },
         probe: mockProbe,
@@ -458,7 +481,7 @@ describe('audio-plan', () => {
         volumes: [[i * 100 + 5, 0], [i * 100 + 90, 1]],
       }));
 
-      const plan = await planAudio({ assets, fps: 30, probe: mockProbe, tempDir: folder });
+      const plan = await planAudio({ assets: assets.map(withFile), fps: 30, probe: mockProbe, tempDir: folder });
 
       for (const pass of plan.passes) {
         const commandLine = pass.args.map(arg => `"${arg}"`).join(' ');

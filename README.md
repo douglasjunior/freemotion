@@ -457,6 +457,7 @@ export const Soundtrack = () => (
 ```
 
 - **Render pipeline**: In render mode, `<Audio>` registers audio assets and records their volume envelope across frames. The Node CLI collects and mixes all audio tracks via FFmpeg.
+- **Remote files**: `src` can also be an `http(s)` URL. The render downloads it once per composition, before mixing, and fails if it can't or if it isn't audio. The URL must be the same on every frame, so get signed URLs beforehand and pass them with `--props`.
 - **Preview playback**: In the Studio and `<Player>`, `<Audio>` imperatively synchronizes an HTML5 audio element with playback. Scrubbing is silent, and volume values above 1 saturate at 1.0 during preview due to browser `HTMLMediaElement` volume limits (full gain is applied during render mixing).
 - **Volume control**: Can be a fixed number or a dynamic function `(frame: number) => number` evaluated against the component's local frame.
 - **Nested sequences**: Automatically tracks offsets across nested `<Sequence>` components.

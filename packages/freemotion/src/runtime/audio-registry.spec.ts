@@ -16,13 +16,16 @@ describe('audio-registry', () => {
   });
 
   describe('cleanAudioSrc', () => {
-    it('normalizes paths, decodes percent-encoded characters, strips query/hash, and preserves host for remote URLs', () => {
+    it('normalizes paths, decodes percent-encoded characters and strips query/hash', () => {
       expect(cleanAudioSrc('/music/song.mp3')).toBe('music/song.mp3');
       expect(cleanAudioSrc('sound.wav?v=2#t=10')).toBe('sound.wav');
       expect(cleanAudioSrc('my%20song.mp3')).toBe('my song.mp3');
       expect(cleanAudioSrc('folder%2Fsub%20track.wav?test=1')).toBe('folder/sub track.wav');
-      expect(cleanAudioSrc('https://a.com/assets/sound%201.mp3?v=1')).toBe('https://a.com/assets/sound 1.mp3');
-      expect(cleanAudioSrc('https://b.com/assets/sound%201.mp3')).toBe('https://b.com/assets/sound 1.mp3');
+    });
+
+    it('keeps remote URLs as they are', () => {
+      const url = 'https://a.com/assets/sound%201.mp3?token=a%2Fb';
+      expect(cleanAudioSrc(url)).toBe(url);
     });
   });
 

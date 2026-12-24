@@ -32,7 +32,9 @@ packages/freemotion/
 │   │   ├── render-page.tsx   # Page the renderer drives in headless Chromium
 │   │   ├── svg-recorder.ts   # Animated SVG: samples the stage's DOM after each frame, embeds styles and resources
 │   │   └── svg-export.ts     # Animated SVG: turns the samples into a <foreignObject> + CSS @keyframes document (pure)
-│   ├── shared/render-api.ts  # Contract between render-page (browser) and render.ts (Node)
+│   ├── shared/               # Used by the browser and by Node
+│   │   ├── render-api.ts     # Contract between render-page (browser) and render.ts (Node)
+│   │   └── audio-merge.ts, remote-url.ts
 │   └── node/                 # The CLI (Node only)
 │       ├── cli.ts            # bin entry
 │       ├── args.ts           # Argument parsing and help texts

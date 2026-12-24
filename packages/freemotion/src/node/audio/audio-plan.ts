@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 
+import { withoutQuery } from '../../shared/remote-url.js';
 import type { AudioAsset } from '../../shared/render-api.js';
 
 import { buildEnvelope, isConstantVolume } from './envelope.js';
@@ -15,11 +16,16 @@ export type AudioProbeInfo = {
 };
 
 export type AudioProbeFunction = (
-  src: string,
+  file: string,
 ) => Promise<AudioProbeInfo | undefined> | AudioProbeInfo | undefined;
 
+export type AudioSource = AudioAsset & {
+  /** Path of the file, which was downloaded when `src` is a URL. */
+  readonly file: string;
+};
+
 export type PlanAudioOptions = {
-  readonly assets: readonly AudioAsset[];
+  readonly assets: readonly AudioSource[];
   readonly fps: number;
   readonly range?: { readonly from: number; readonly to: number };
   readonly step?: number;
@@ -71,7 +77,7 @@ export function buildAtempoFilters(rate: number): string[] {
 }
 
 type PreparedAsset = {
-  readonly asset: AudioAsset;
+  readonly asset: AudioSource;
   readonly outputTimeSec: number;
   readonly outputDurationSec: number;
   readonly sourceStartSec: number;
@@ -124,14 +130,15 @@ export async function planAudio({
       continue;
     }
 
-    let info = probeCache.get(asset.src);
-    if (!probeCache.has(asset.src)) {
-      info = await probe(asset.src);
-      probeCache.set(asset.src, info);
+    const { file } = asset;
+    let info = probeCache.get(file);
+    if (!probeCache.has(file)) {
+      info = await probe(file);
+      probeCache.set(file, info);
     }
 
     if (!info || !info.hasAudio) {
-      warnings.push(`freemotion: discarded audio asset "${asset.src}" (no audio stream found).`);
+      warnings.push(`freemotion: discarded audio asset "${withoutQuery(asset.src)}" (no audio stream found).`);
       continue;
     }
 
@@ -157,7 +164,7 @@ export async function planAudio({
 
       if (loopDurationSec <= 0 || !Number.isFinite(loopDurationSec)) {
         throw new Error(
-          `freemotion: cannot loop audio asset "${asset.src}" with duration <= 0 (probed ${info.duration}s, trimBefore ${asset.trimBefore}).`,
+          `freemotion: cannot loop audio asset "${withoutQuery(asset.src)}" with duration <= 0 (probed ${info.duration}s, trimBefore ${asset.trimBefore}).`,
         );
       }
       const assetSampleRate = info.sampleRate || sampleRate;
@@ -264,7 +271,7 @@ export async function planAudio({
     passAssets.forEach((item, i) => {
       const { asset } = item;
       const audioInput = inputCount++;
-      args.push('-i', asset.src);
+      args.push('-i', asset.file);
 
       // The part of the source to play. When it loops, `loopOffsetSec` is where in the loop it starts.
       const trimEnd = asset.trimAfter === undefined ? '' : `:end=${(asset.trimAfter / fps).toFixed(6)}`;

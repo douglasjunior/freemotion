@@ -2,13 +2,14 @@ import { existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { Browser, CDPSession, Page } from 'playwright-core';
 import { build, mergeConfig, preview, type InlineConfig } from 'vite';
 
+import { isRemoteUrl, withoutQuery } from '../shared/remote-url.js';
 import { RENDER_API_GLOBAL, type AudioAsset, type CompositionMeta } from '../shared/render-api.js';
 
-import { AudioCollector, audioEncodeArgs, mixAudio, planAudio, probeAudioMedia, type AudioProbeInfo } from './audio/index.js';
+import { AudioCollector, audioEncodeArgs, locateAudio, mixAudio, planAudio, probeAudioMedia, type AudioProbeInfo } from './audio/index.js';
 import { launchBrowser } from './browser.js';
 import { bundleCachePlugin, createStagingDir, isBundleCacheValid, publishBundle, resolveBundleCacheDir } from './bundle-cache.js';
 import { startEncoder } from './encoder.js';
@@ -145,17 +146,6 @@ async function moveFile(source: string, destination: string): Promise<void> {
       throw error;
     }
   }
-}
-
-export function resolveAssetSrc(src: string, publicDir: string): string {
-  if (src.startsWith('http://') || src.startsWith('https://')) {
-    return src;
-  }
-  if (isAbsolute(src)) {
-    return src;
-  }
-  const cleanPath = src.replace(/^\/+/, '');
-  return resolve(publicDir, cleanPath);
 }
 
 type Tab = {
@@ -370,31 +360,31 @@ async function addAudio(session: Session, job: RenderJob & { readonly format: Co
   readonly tempDir: string;
 }): Promise<void> {
   const { options, reporter } = session;
-  const isMuted = Boolean(options.muted);
-  const resolvedAssets = assets.map(asset => ({
-    ...asset,
-    src: resolveAssetSrc(asset.src, session.publicDir),
-  }));
+  const sources = await locateAudio(options.muted ? [] : assets, {
+    publicDir: session.publicDir,
+    downloadDir: tempDir,
+    onDownload: url => options.log.progress(`${job.id} · downloading ${withoutQuery(url)}`),
+  });
 
   const probeCache = new Map<string, AudioProbeInfo | undefined>();
-  const probe = async (src: string) => {
-    let info = probeCache.get(src);
-    if (info === undefined && !probeCache.has(src)) {
-      info = await probeAudioMedia(src, session.ffmpeg);
-      probeCache.set(src, info);
+  const probe = async (file: string) => {
+    let info = probeCache.get(file);
+    if (info === undefined && !probeCache.has(file)) {
+      info = await probeAudioMedia(file, session.ffmpeg);
+      probeCache.set(file, info);
     }
     return info;
   };
 
   let hasAudio = false;
-  if (!isMuted) {
-    for (const asset of resolvedAssets) {
-      if (asset.volumes.length === 0) continue;
-      const info = await probe(asset.src);
-      if (info?.hasAudio) {
-        hasAudio = true;
-        break;
-      }
+  for (const { src, file, volumes } of sources) {
+    if (volumes.length === 0) continue;
+    const info = await probe(file);
+    if (info?.hasAudio) {
+      hasAudio = true;
+    } else if (isRemoteUrl(src)) {
+      // Servers answer with a web page when a link expired or needs a login.
+      throw new Error(`freemotion: "${withoutQuery(src)}" is not an audio file.`);
     }
   }
 
@@ -404,7 +394,7 @@ async function addAudio(session: Session, job: RenderJob & { readonly format: Co
 
   await mkdir(dirname(job.output), { recursive: true });
 
-  if (isMuted || !hasAudio) {
+  if (!hasAudio) {
     if (options.silentAudio) {
       reporter.event({ phase: 'mux', id: job.id });
       await runFfmpeg(session.ffmpeg, [
@@ -424,7 +414,7 @@ async function addAudio(session: Session, job: RenderJob & { readonly format: Co
     const step = options.everyNthFrame ?? 1;
     const range = { from: frames[0]!, to: frames[0]! + frames.length * step };
     const plan = await planAudio({
-      assets: resolvedAssets,
+      assets: sources,
       fps,
       range,
       step,

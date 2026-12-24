@@ -4,3 +4,4 @@ export * from './audio-encode.js';
 export * from './run-audio.js';
 export * from './probe.js';
 export * from './collector.js';
+export * from './audio-files.js';
