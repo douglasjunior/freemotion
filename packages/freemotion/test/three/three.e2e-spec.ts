@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 
-import { CLI, REPO, run } from './helpers.js';
+import { centerPixel, CLI, psnr, referenceFrame, REPO, run } from '../helpers.js';
 
 
 const fixture = join(REPO, 'test/fixtures/three');
@@ -53,7 +53,6 @@ it('renders the same frame with swangle', async () => {
 });
 
 it('renders consistently with different concurrency', async () => {
-  const { psnr, referenceFrame } = await import('./helpers.js');
   const out = mkdtempSync(join(REPO, 'test/.tmp-three-'));
   try {
     const outputs = [join(out, 'one.mp4'), join(out, 'four.mp4')];
@@ -74,7 +73,6 @@ it('renders consistently with different concurrency', async () => {
 });
 
 it('waits for suspended content and reports scene errors', async () => {
-  const { centerPixel } = await import('./helpers.js');
   const out = mkdtempSync(join(REPO, 'test/.tmp-three-'));
   try {
     const output = join(out, 'model.png');

@@ -3,7 +3,7 @@ import { createServer as createHttpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { chromium, type Browser, type Page } from 'playwright-core';
 
-import { CLI, FIXTURE } from './helpers.js';
+import { CLI, FIXTURE } from '../helpers.js';
 
 
 function startStudio(): Promise<{ child: ChildProcess; url: string; stdout: string }> {

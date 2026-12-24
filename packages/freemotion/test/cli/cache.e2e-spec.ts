@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { centerPixel, FIXTURE, run } from './helpers.js';
+import { centerPixel, FIXTURE, run } from '../helpers.js';
 
 
 const OUT = join(FIXTURE, 'out/cache-test');

@@ -3,17 +3,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { hasFfmpeg } from '../../../test/ffmpeg.js';
+
 import { clearProbeCache, parseFfmpegInfo, probeMedia } from './probe.js';
-
-
-const hasFfmpeg = (() => {
-  try {
-    const res = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' });
-    return res.status === 0;
-  } catch {
-    return false;
-  }
-})();
 
 
 describe('parseFfmpegInfo', () => {

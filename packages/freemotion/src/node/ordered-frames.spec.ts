@@ -1,61 +1,70 @@
 import { produceInOrder } from './ordered-frames.js';
 
 
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+/** Frames that finish only when the test says so. */
+function manualFrames() {
+  const started = new Map<number, () => void>();
+  return {
+    produce: (_worker: unknown, frame: number) => new Promise<number>((resolve) => {
+      started.set(frame, () => resolve(frame));
+    }),
+    started: () => [...started.keys()],
+    finish: (frame: number) => started.get(frame)!(),
+  };
+}
 
 describe('produceInOrder', () => {
   it('consumes in order even when workers finish out of order', async () => {
-    const frames = Array.from({ length: 30 }, (_, i) => i + 100);
+    const { produce, finish } = manualFrames();
     const consumed: number[] = [];
-    await produceInOrder({
-      frames,
+    const done = produceInOrder({
+      frames: [100, 101, 102],
       workers: ['a', 'b', 'c'],
-      ahead: 6,
-      produce: async (_, frame) => {
-        await sleep((frame * 7) % 5);
-        return frame;
-      },
+      ahead: 3,
+      produce,
       consume: (item) => {
         consumed.push(item);
       },
     });
-    expect(consumed).toEqual(frames);
+
+    finish(102);
+    finish(101);
+    finish(100);
+    await done;
+    expect(consumed).toEqual([100, 101, 102]);
   });
 
-  it('never runs further ahead than allowed', async () => {
-    let written = 0;
-    let maxLead = 0;
-    await produceInOrder({
-      frames: Array.from({ length: 40 }, (_, i) => i),
-      workers: [1, 2, 3, 4],
-      ahead: 3,
-      produce: async (_, frame) => {
-        maxLead = Math.max(maxLead, frame - written);
-        await sleep(frame % 3);
-        return frame;
-      },
-      consume: async () => {
-        await sleep(2);
-        written++;
-      },
+  it('starts a frame only when it is close enough to the next one to consume', async () => {
+    const { produce, started, finish } = manualFrames();
+    const done = produceInOrder({
+      frames: [0, 1, 2, 3],
+      workers: ['a', 'b', 'c', 'd'],
+      ahead: 2,
+      produce,
+      consume: () => undefined,
     });
-    expect(maxLead).toBeLessThanOrEqual(3 + 1);
+
+    expect(started()).toEqual([0, 1, 2]);
+    finish(0);
+    await vi.waitFor(() => expect(started()).toEqual([0, 1, 2, 3]));
+
+    [1, 2, 3].forEach(finish);
+    await done;
   });
 
-  it('uses every worker', async () => {
-    const used = new Set<string>();
+  it('gives a frame to every worker', async () => {
+    const used: string[] = [];
     await produceInOrder({
-      frames: Array.from({ length: 12 }, (_, i) => i),
+      frames: [0, 1, 2],
       workers: ['a', 'b', 'c'],
-      ahead: 12,
+      ahead: 3,
       produce: async (worker, frame) => {
-        used.add(worker);
-        await sleep(1);
+        used.push(worker);
         return frame;
       },
       consume: () => undefined,
     });
-    expect(used).toEqual(new Set(['a', 'b', 'c']));
+    expect(used).toEqual(['a', 'b', 'c']);
   });
 
   it('rejects when a frame fails', async () => {

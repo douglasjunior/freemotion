@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { probe, REPO, run } from './helpers.js';
+import { probe, REPO, run } from '../helpers.js';
 
 
 // Inside the repository, so the new project resolves react and the template's font from its node_modules.
