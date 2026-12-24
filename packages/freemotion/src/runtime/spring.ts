@@ -32,8 +32,7 @@ const SETTLED = 0.005;
 /** (1 + s) * exp(-s) is below `SETTLED` from here on, and bounds the offset of any spring at s = decay * t. */
 const SETTLED_DECAY = 8;
 
-const SETTLING_CACHE_LIMIT = 500;
-const settlingTimes = new Map<string, number>();
+const BISECTION_ITERATIONS = 40;
 
 type Oscillator = {
   /** Exponential decay per second (of the slowest component when over-damped). */
@@ -44,7 +43,7 @@ type Oscillator = {
   readonly offsetAt: (t: number) => number;
 };
 
-function createOscillator({ damping, mass, stiffness }: SpringConfig): Oscillator {
+function createOscillator({ damping, mass, stiffness }: Omit<SpringConfig, 'overshootClamping'>): Oscillator {
   const omega0 = Math.sqrt(stiffness / mass);
   const zeta = damping / (2 * Math.sqrt(stiffness * mass));
   if (zeta < 1) {
@@ -91,7 +90,7 @@ function measureSettlingTime({ decay, frequency, offsetAt }: Oscillator, oversho
     end = Math.min(end, start + halfCycle);
   }
   // From `start` to `end` the offset only moves towards the target and crosses the threshold once.
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < BISECTION_ITERATIONS; i++) {
     const middle = (start + end) / 2;
     if (side * offsetAt(middle) > SETTLED) {
       start = middle;
@@ -102,50 +101,34 @@ function measureSettlingTime({ decay, frequency, offsetAt }: Oscillator, oversho
   return end;
 }
 
-/** `measureSettlingTime`, remembered: compositions ask for the same few springs on every frame. */
-function getSettlingTime(config: SpringConfig, oscillator: Oscillator): number {
-  const { damping, mass, stiffness, overshootClamping } = config;
-  const key = `${damping}/${mass}/${stiffness}/${overshootClamping}`;
-  let time = settlingTimes.get(key);
-  if (time === undefined) {
-    time = measureSettlingTime(oscillator, overshootClamping);
-    if (settlingTimes.size >= SETTLING_CACHE_LIMIT) {
-      settlingTimes.clear();
-    }
-    settlingTimes.set(key, time);
-  }
-  return time;
-}
-
 /**
  * A damped spring moving from `from` to `to`, at rest on frame 0. It is the closed-form solution of
  * the damped harmonic oscillator evaluated at t = frame / fps, so any frame can be computed on its
- * own, in any order. `durationInFrames` rescales t.
+ * own, in any order. `durationInFrames` replaces fps: it spreads the settling time over those frames.
  */
 export function spring({ frame, fps, config, from = 0, to = 1, delay = 0, durationInFrames }: SpringOptions): number {
-  const springConfig = { ...DEFAULT_CONFIG, ...config };
-  const { damping, mass, stiffness, overshootClamping } = springConfig;
-  if (!(fps > 0) || !(mass > 0) || !(stiffness > 0) || damping < 0) {
+  const { damping, mass, stiffness, overshootClamping } = { ...DEFAULT_CONFIG, ...config };
+  if (!(fps > 0) || !(mass > 0) || !(stiffness > 0) || !(damping >= 0)) {
     throw new Error(`freemotion: spring() needs a positive fps, mass and stiffness and a non-negative damping (fps=${fps}, mass=${mass}, stiffness=${stiffness}, damping=${damping}).`);
   }
   if (durationInFrames !== undefined && !(durationInFrames > 0 && Number.isFinite(durationInFrames))) {
     throw new Error(`freemotion: spring() needs a positive, finite durationInFrames (durationInFrames=${durationInFrames}).`);
   }
-  const oscillator = createOscillator(springConfig);
-  let timeScale = 1;
+  const oscillator = createOscillator({ damping, mass, stiffness });
+  let framesPerSecond = fps;
   if (durationInFrames !== undefined) {
-    const naturalDuration = Math.ceil(getSettlingTime(springConfig, oscillator) * fps);
-    if (!Number.isFinite(naturalDuration)) {
+    const settlingTime = measureSettlingTime(oscillator, overshootClamping);
+    if (!Number.isFinite(settlingTime)) {
       throw new Error(`freemotion: spring() cannot fit durationInFrames=${durationInFrames} because this spring never settles (damping=${damping}). Use a damping above 0 or remove durationInFrames.`);
     }
-    timeScale = naturalDuration / durationInFrames;
+    framesPerSecond = durationInFrames / settlingTime;
   }
   const elapsed = frame - delay;
   if (elapsed <= 0) {
     return from;
   }
 
-  const value = to + (from - to) * oscillator.offsetAt((elapsed * timeScale) / fps);
+  const value = to + (from - to) * oscillator.offsetAt(elapsed / framesPerSecond);
   if (overshootClamping) {
     return from < to ? Math.min(value, to) : Math.max(value, to);
   }
