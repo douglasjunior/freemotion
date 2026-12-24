@@ -1,7 +1,7 @@
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { FIXTURE, probe, run } from './helpers.js';
+import { FIXTURE, probe, run } from '../helpers.js';
 
 
 const OUT = join(FIXTURE, 'out');

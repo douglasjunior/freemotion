@@ -3,17 +3,10 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { hasFfmpeg } from '../../../test/ffmpeg.js';
+
 import { startVideoFrameServer, type VideoFrameServer } from './server.js';
 
-
-const hasFfmpeg = (() => {
-  try {
-    const res = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' });
-    return res.status === 0;
-  } catch {
-    return false;
-  }
-})();
 
 describe('startVideoFrameServer', () => {
   let tmpDir: string;

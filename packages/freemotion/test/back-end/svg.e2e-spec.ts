@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright-core';
 
-import { centerPixel, FIXTURE, run } from './helpers.js';
+import { centerPixel, FIXTURE, run } from '../helpers.js';
 
 
 const OUT = join(FIXTURE, 'out-svg');
@@ -68,12 +68,11 @@ describe('freemotion render (animated SVG)', () => {
     }, ((frame + 0.5) / FPS) * 1000);
   };
 
-  /** Shows the SVG as an <img> and waits for its animation to end. */
-  const showAsImage = async (svg: string, settleMs: number) => {
+  /** Shows the SVG as an <img>. */
+  const showAsImage = async (svg: string) => {
     const src = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
     await page.setContent(`<!doctype html><body style="margin:0"><img src="${src}" width="64" height="64" /></body>`);
     await page.locator('img').evaluate(img => (img as HTMLImageElement).decode());
-    await page.waitForTimeout(settleMs);
   };
 
   const pixel = async (x: number, y: number) => {
@@ -117,17 +116,16 @@ describe('freemotion render (animated SVG)', () => {
     const { svg } = await render(['Colors', '--no-loop'], 'colors.svg');
     expect(svg).toContain('step-end 1 forwards');
     expect(svg).not.toContain('infinite');
-    // 10 frames at 30 fps last 333 ms; after that the last frame (blue) stays.
-    await showAsImage(svg, 1000);
-    expect(await pixel(32, 32)).toEqual(BLUE);
+    await showAsImage(svg);
+    await expect.poll(() => pixel(32, 32)).toEqual(BLUE); // the last frame
   });
 
   it('embeds images so the file stands alone', async () => {
     const { svg } = await render(['Asset'], 'asset.svg');
     expect(svg).toContain('src="data:image/svg+xml;base64,');
     expect(svg).not.toContain('square.svg');
-    await showAsImage(svg, 100);
-    expect(await pixel(32, 32)).toEqual(GREEN);
+    await showAsImage(svg);
+    await expect.poll(() => pixel(32, 32)).toEqual(GREEN);
   });
 
   it('renders a still of one frame with --frame', async () => {
