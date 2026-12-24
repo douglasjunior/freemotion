@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -7,6 +7,7 @@ import { centerPixel, FIXTURE, run } from '../helpers.js';
 
 const OUT = join(FIXTURE, 'out/cache-test');
 const COMPOSITIONS_FILE = join(FIXTURE, 'src/compositions.tsx');
+const SHORTS_DIR = join(FIXTURE, 'src/shorts');
 const SVG_FILE = join(FIXTURE, 'public/square.svg');
 const VITE_CONFIG_FILE = join(FIXTURE, 'vite.config.ts');
 const TMP_CACHE = join(tmpdir(), 'freemotion-cache');
@@ -44,6 +45,7 @@ describe('bundle cache and public serving', () => {
     originalSvg = readFileSync(SVG_FILE, 'utf8');
     cleanAllCaches();
     rmSync(VITE_CONFIG_FILE, { force: true });
+    rmSync(SHORTS_DIR, { recursive: true, force: true });
   });
 
   afterAll(() => {
@@ -116,6 +118,38 @@ describe('bundle cache and public serving', () => {
     expect(result.code).toBe(0);
     expect(result.stdout).toContain('Bundling compositions…');
     expect(result.stdout).not.toContain('Using cached bundle');
+  });
+
+  it('a new file in a folder read by import.meta.glob() forces a new build', async () => {
+    // The folder starts empty, so no module of the first bundle comes from it.
+    mkdirSync(SHORTS_DIR);
+    try {
+      writeFileSync(COMPOSITIONS_FILE, `${originalCompositions}\nconsole.log(import.meta.glob('./shorts/*.json'));\n`);
+      const render = (name: string) => run(['render', 'Colors', '--frame', '0', '-o', join(OUT, `${name}.png`)], FIXTURE);
+      expect((await render('glob-empty')).stdout).toContain('Bundling compositions…');
+      expect((await render('glob-cached')).stdout).toContain('Using cached bundle');
+
+      writeFileSync(join(SHORTS_DIR, 'one.json'), '{}');
+      expect((await render('glob-one')).stdout).toContain('Bundling compositions…');
+
+      writeFileSync(join(SHORTS_DIR, 'two.json'), '{}');
+      expect((await render('glob-two')).stdout).toContain('Bundling compositions…');
+    } finally {
+      writeFileSync(COMPOSITIONS_FILE, originalCompositions);
+      rmSync(SHORTS_DIR, { recursive: true, force: true });
+    }
+  });
+
+  it('a new file next to the sources forces a new build', async () => {
+    const file = join(FIXTURE, 'src/new-file.ts');
+    try {
+      await run(['render', 'Colors', '--frame', '0', '-o', join(OUT, 'before-file.png')], FIXTURE);
+      writeFileSync(file, '');
+      const { stdout } = await run(['render', 'Colors', '--frame', '0', '-o', join(OUT, 'after-file.png')], FIXTURE);
+      expect(stdout).toContain('Bundling compositions…');
+    } finally {
+      rmSync(file, { force: true });
+    }
   });
 
   it('altering a public/ file does not invalidate the cache and uses the new content', async () => {

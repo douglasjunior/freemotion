@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { version as viteVersion, type Plugin } from 'vite';
 
+import { findGlobs, globDirectories, resolveGlob, type GlobFolder } from './glob-directories.js';
 import { packageVersion } from './paths.js';
 
 
@@ -313,6 +314,8 @@ export async function publishBundle(stagingDir: string, bundleDir: string, fs: C
   }
 }
 
+const isInNodeModules = (path: string): boolean => /[\\/]node_modules[\\/]/.test(path);
+
 export type BundleCachePluginOptions = {
   readonly root: string;
   readonly entry: string;
@@ -324,13 +327,31 @@ export type BundleCachePluginOptions = {
 export function bundleCachePlugin(options: BundleCachePluginOptions): Plugin {
   let resolvedConfigFile: string | undefined;
   let resolvedConfigFileDependencies: string[] = [];
+  const globFolders: GlobFolder[] = [];
 
   return {
     name: 'freemotion:bundle-cache',
     apply: 'build',
+    enforce: 'pre',
     configResolved(config) {
       resolvedConfigFile = config.configFile;
       resolvedConfigFileDependencies = config.configFileDependencies ?? [];
+    },
+    // Reads the patterns before Vite replaces the calls with the files they match.
+    async transform(code, id) {
+      if (isInNodeModules(id)) {
+        return;
+      }
+      // Tells Vite that the wildcard of an alias from the `imports` of package.json is part of a glob.
+      const resolveId = async (pattern: string) => (await this.resolve(pattern, id, {
+        custom: { 'vite:import-glob': { isSubImportsPattern: pattern.startsWith('#') } },
+      }))?.id;
+      for (const glob of findGlobs(code)) {
+        const folder = await resolveGlob(glob, { root: options.root, importer: id, resolveId });
+        if (folder) {
+          globFolders.push(folder);
+        }
+      }
     },
     async generateBundle(_, bundle) {
       const sourcePaths = new Set<string>();
@@ -382,11 +403,16 @@ export function bundleCachePlugin(options: BundleCachePluginOptions): Plugin {
       }
       configFiles.sort((a, b) => a.path.localeCompare(b.path));
 
-      // Collect directories containing source files in project root
+      // The folders of the source files and the ones that `import.meta.glob()` reads, where a file can be added.
       const sourceDirPaths = new Set<string>();
       for (const filePath of sourcePaths) {
-        if (!filePath.includes('node_modules') && filePath.startsWith(options.root)) {
+        if (!isInNodeModules(filePath)) {
           sourceDirPaths.add(dirname(filePath));
+        }
+      }
+      for (const globFolder of globFolders) {
+        for (const directory of await globDirectories(globFolder)) {
+          sourceDirPaths.add(directory);
         }
       }
       const sourceDirectories: FileRecord[] = [];
