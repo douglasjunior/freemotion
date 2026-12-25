@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter, PassThrough } from 'node:stream';
@@ -280,14 +280,6 @@ describe.runIf(hasFfmpeg)('FrameService with real ffmpeg', () => {
       '2',
       testVideo60FpsPath,
     ]);
-  });
-
-  afterAll(() => {
-    try {
-      rmSync(tmpDir, { recursive: true, force: true });
-    } catch {
-      // Ignore cleanup error
-    }
   });
 
   it('maps arbitrary composition time to correct frame on a 60 fps source', async () => {

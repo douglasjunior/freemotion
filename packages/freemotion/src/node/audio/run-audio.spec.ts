@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 import { hasFfmpeg } from '../../../test/ffmpeg.js';
 import type { AudioAsset } from '../../shared/render-api.js';
@@ -124,10 +124,6 @@ describe.runIf(hasFfmpeg)('run-audio (ffmpeg integration)', () => {
     await generateSine(sine3s, 3, 1000);
     await generateSilenceThenTone(silenceThenTone);
     await generateToneThenSilence(toneThenSilence);
-  });
-
-  afterAll(async () => {
-    await rm(testDir, { recursive: true, force: true }).catch(() => undefined);
   });
 
   it('delays audio: 1 kHz tone starting at frame 30 (at 30 fps) has onset at ~1.0s (±1 frame)', async () => {

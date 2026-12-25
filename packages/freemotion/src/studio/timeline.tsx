@@ -4,6 +4,7 @@ import type { StudioRange } from '../embed/protocol.js';
 import type { AnyComposition } from '../runtime/composition.js';
 import type { SequenceTrack, TimelineEntry } from '../runtime/timeline-registry.js';
 
+import { Scrubber, SCRUBBER_HEIGHT } from './scrubber.js';
 import type { RangeDragAction } from './studio-view.js';
 import { font, ui } from './theme.js';
 import { useTimelineDrag } from './timeline-drag.js';
@@ -14,6 +15,7 @@ import { watchTimeline } from './timeline-watch.js';
 const ROW_HEIGHT = 26;
 const BAR_HEIGHT = 22;
 const LABEL_WIDTH = 60;
+const SIDE = 16;
 
 const TRACK_STYLES: Record<SequenceTrack, { readonly label: string; readonly color: string }> = {
   scene: { label: 'Scene', color: '#8b7bff' },
@@ -83,6 +85,7 @@ const Lanes = memo(({ lanes, labelWidth, duration, onSelect }: LanesProps) => la
 export type TimelineProps = {
   readonly composition: AnyComposition;
   readonly frame: number;
+  readonly onSeek: (frame: number) => void;
   /** Called with the sequences of the composition, and again when they change. */
   readonly onDiscover: (composition: AnyComposition, entries: readonly TimelineEntry[]) => void;
   /** Called with the sequence that someone clicks. */
@@ -93,8 +96,8 @@ export type TimelineProps = {
   readonly onRangeDrag?: (action: RangeDragAction) => void;
 };
 
-/** The named sequences of a composition, in a lane per track. */
-export function Timeline({ composition, frame, range, onDiscover, onSelect, onRangeDrag }: TimelineProps) {
+/** The frames of a composition and its named sequences, in a lane per track. */
+export function Timeline({ composition, frame, range, onSeek, onDiscover, onSelect, onRangeDrag }: TimelineProps) {
   const [entries, setEntries] = useState<TimelineEntries>({ discovered: [], late: [] });
   useEffect(() => watchTimeline(composition, (found) => {
     setEntries(found);
@@ -104,38 +107,38 @@ export function Timeline({ composition, frame, range, onDiscover, onSelect, onRa
   const duration = composition.durationInFrames;
   const select = useCallback((entry: TimelineEntry) => onSelect(composition, entry), [composition, onSelect]);
   const { track, handlers } = useTimelineDrag(duration, onRangeDrag);
-  if (lanes.length === 0 && !onRangeDrag) {
-    return null;
-  }
 
+  // Without sequences there is still a place to drag over.
+  const hasLanes = lanes.length > 0 || onRangeDrag !== undefined;
   const labelWidth = lanes.some(({ track }) => track) ? LABEL_WIDTH : 0;
   return (
-    <section
-      aria-label="Sequences"
-      {...handlers}
-      style={{ userSelect: onRangeDrag && 'none', maxHeight: ROW_HEIGHT * 7, padding: '8px 16px', overflowY: 'auto', background: ui.panel, borderTop: `1px solid ${ui.line}` }}
-    >
-      <div style={{ position: 'relative', minHeight: ROW_HEIGHT }}>
-        <Lanes lanes={lanes} labelWidth={labelWidth} duration={duration} onSelect={select} />
-        <div ref={track} style={{ position: 'absolute', inset: `0 0 0 ${labelWidth}px`, pointerEvents: 'none' }}>
-          {range && (
-            <div
-              data-freemotion-range
-              style={{
-                position: 'absolute',
-                left: `${(range.from / duration) * 100}%`,
-                width: `${((range.to - range.from) / duration) * 100}%`,
-                height: '100%',
-                boxSizing: 'border-box',
-                border: `1px solid ${ui.accent}`,
-                borderRadius: 4,
-                background: `${ui.accent}26`,
-              }}
-            />
-          )}
-          <div style={{ position: 'absolute', left: `${(frame / duration) * 100}%`, height: '100%', borderLeft: `1px solid ${ui.accent}` }} />
-        </div>
+    <div style={{ maxHeight: SCRUBBER_HEIGHT + ROW_HEIGHT * 7, padding: '4px 0 8px', overflowY: 'auto', background: ui.panel, borderTop: `1px solid ${ui.line}` }}>
+      <div style={{ position: 'sticky', top: -4, zIndex: 1, display: 'flex', padding: `0 ${SIDE}px 0 ${SIDE + labelWidth}px`, background: ui.panel }}>
+        <Scrubber frame={frame} duration={duration} onSeek={onSeek} hasLanes={hasLanes} />
       </div>
-    </section>
+      {hasLanes && (
+        <section aria-label="Sequences" {...handlers} style={{ position: 'relative', minHeight: ROW_HEIGHT, padding: `0 ${SIDE}px`, userSelect: onRangeDrag && 'none' }}>
+          <Lanes lanes={lanes} labelWidth={labelWidth} duration={duration} onSelect={select} />
+          <div ref={track} style={{ position: 'absolute', inset: `0 ${SIDE}px 0 ${SIDE + labelWidth}px`, pointerEvents: 'none' }}>
+            {range && (
+              <div
+                data-freemotion-range
+                style={{
+                  position: 'absolute',
+                  left: `${(range.from / duration) * 100}%`,
+                  width: `${((range.to - range.from) / duration) * 100}%`,
+                  height: '100%',
+                  boxSizing: 'border-box',
+                  border: `1px solid ${ui.accent}`,
+                  borderRadius: 4,
+                  background: `${ui.accent}26`,
+                }}
+              />
+            )}
+            <div data-freemotion-playhead style={{ position: 'absolute', left: `${(frame / duration) * 100}%`, height: '100%', borderLeft: `1px solid ${ui.accent}` }} />
+          </div>
+        </section>
+      )}
+    </div>
   );
 }

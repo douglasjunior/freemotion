@@ -232,6 +232,7 @@ export const Studio = ({ compositions, embed }: StudioProps) => {
           composition={composition}
           frame={frame}
           range={highlightedRange(view)}
+          onSeek={value => dispatch({ type: 'seek', frame: value })}
           onDiscover={onDiscover}
           onSelect={goToSequence}
           onRangeDrag={embed && dispatch}
@@ -254,16 +255,7 @@ export const Studio = ({ compositions, embed }: StudioProps) => {
               ? <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round"><path d="M7 4 3.5 7H1v2h2.5L7 12V4zM15 6l-6 6m0-6 6 6" /></svg>
               : <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round"><path d="M7 4 3.5 7H1v2h2.5L7 12V4zM11 5a4.5 4.5 0 0 1 0 6M13 3a7.5 7.5 0 0 1 0 10" /></svg>}
           </IconButton>
-          <input
-            type="range"
-            aria-label="Timeline"
-            min={0}
-            max={last}
-            value={frame}
-            onChange={event => dispatch({ type: 'seek', frame: Number(event.target.value) })}
-            style={{ flex: 1, margin: '0 8px', accentColor: ui.accent }}
-          />
-          <span style={{ fontFamily: mono, fontSize: 12, fontVariantNumeric: 'tabular-nums', minWidth: 200, textAlign: 'right' }}>
+          <span style={{ marginLeft: 'auto', fontFamily: mono, fontSize: 12, fontVariantNumeric: 'tabular-nums' }}>
             {timecode(frame, composition.fps)}
             <span style={{ color: ui.muted }}> · frame {frame} / {last}</span>
           </span>

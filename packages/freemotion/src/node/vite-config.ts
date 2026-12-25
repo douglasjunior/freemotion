@@ -15,6 +15,7 @@ import { EMBED_OPTIONS_ID, type EmbedOptions } from '../shared/embed-options.js'
 import { PROJECT_CHANGE_EVENT } from '../shared/studio-events.js';
 
 import { buildErrorsPlugin } from './build-errors-plugin.js';
+import { failedUpdatesPlugin } from './failed-updates-plugin.js';
 import { packageVersion, PACKAGE_ROOT, RUNTIME_ENTRY, STUDIO_ENTRY } from './paths.js';
 
 
@@ -187,7 +188,8 @@ export async function createViteConfig({ root, entry, command, configFile, embed
     plugins: [
       ...(hasReact ? [] : [react()]),
       freemotionPlugin(entry, embedOrigins),
-      ...(embedOrigins.length > 0 ? [buildErrorsPlugin()] : []),
+      failedUpdatesPlugin(),
+      ...(embedOrigins.length > 0 ? [buildErrorsPlugin(entry)] : []),
     ],
     configDependencies,
   } satisfies FreemotionViteConfig);

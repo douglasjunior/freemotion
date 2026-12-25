@@ -10,6 +10,7 @@ export default defineConfig({
   test: {
     globals: true,
     root: './',
+    globalSetup: './test/temp-dir.ts',
     testTimeout: 180_000,
     hookTimeout: 180_000,
     // The longest that `expect.poll` waits for its condition.
