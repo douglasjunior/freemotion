@@ -24,6 +24,7 @@ import {
   type ProResProfile,
 } from './ffmpeg.js';
 import { GL_BACKENDS, isGlBackend, type GlBackend } from './gl.js';
+import { HARDWARE_ACCELERATION_MODES, isHardwareAcceleration } from './hardware.js';
 import type { RenderOptions } from './render.js';
 import type { StudioOptions } from './studio.js';
 
@@ -88,6 +89,8 @@ Options
   --pixel-format <format>     Pixel format (default: yuv420p)
   --prores-profile <profile>  ProRes profile: proxy, lt, standard, hq, 4444, 4444-xq (default: hq)
   --crf <n>                   Quality for mp4/webm, lower is better (default: 18 for h264, 20 for h265, 32 for vp9)
+  --video-bitrate <rate>      Target bitrate for h264, h265 or vp9 (minimum 1k, e.g. 8M or 5000k)
+  --hardware-acceleration <mode>  disable, if-possible or required (default: disable)
   --audio-codec <codec>       Audio codec: aac (default for mp4/mov) or opus (default for webm)
   --muted                     Mute all audio in the rendered video
   --silent-audio              Add a silent audio track when no audio is present (or when --muted)
@@ -157,6 +160,21 @@ function positive(value: string | undefined, flag: string): number | undefined {
     throw new Error(`${flag} must be a positive number (got "${value}").`);
   }
   return number;
+}
+
+function parseVideoBitrate(value: string | undefined): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const match = /^(\d+(?:\.\d*)?|\.\d+)([kKmM]?)$/.exec(value);
+  const suffix = match?.[2]?.toLowerCase();
+  const multiplier = suffix === 'm' ? 1_000_000 : suffix === 'k' ? 1000 : 1;
+  const bits = Number(match?.[1]) * multiplier;
+  const rounded = Math.round(bits);
+  if (!Number.isSafeInteger(rounded) || bits < 1000) {
+    throw new Error(`--video-bitrate must be at least 1k (1000 bits per second), with an optional k, K, M or m suffix (got "${value}").`);
+  }
+  return rounded;
 }
 
 /** `"30-89"` → `[30, 89]`; `"30"` → `[30, 30]`. */
@@ -273,6 +291,8 @@ export function parseCommand(argv: readonly string[], { cwd, env }: { readonly c
           'pixel-format': { type: 'string' },
           'prores-profile': { type: 'string' },
           crf: { type: 'string' },
+          'video-bitrate': { type: 'string' },
+          'hardware-acceleration': { type: 'string' },
           muted: { type: 'boolean' },
           'silent-audio': { type: 'boolean' },
           'audio-codec': { type: 'string' },
@@ -362,7 +382,27 @@ export function parseCommand(argv: readonly string[], { cwd, env }: { readonly c
         throw new Error('--crf cannot be used with prores.');
       }
 
-      if (values['pixel-format']) {
+      if (values['video-bitrate'] !== undefined) {
+        if (!effectiveCodec) {
+          throw new Error(`Format "${targetFormat}" does not support --video-bitrate.`);
+        }
+        if (effectiveCodec === 'prores') {
+          throw new Error('--video-bitrate cannot be used with prores.');
+        }
+        if (values.crf !== undefined) {
+          throw new Error('Use either --video-bitrate or --crf.');
+        }
+      }
+
+      const hardwareAcceleration = values['hardware-acceleration'] ?? 'disable';
+      if (!isHardwareAcceleration(hardwareAcceleration)) {
+        throw new Error(`--hardware-acceleration must be one of ${HARDWARE_ACCELERATION_MODES.join(', ')} (got "${hardwareAcceleration}").`);
+      }
+      if (hardwareAcceleration === 'required' && !effectiveCodec) {
+        throw new Error(`Format "${targetFormat}" does not support --hardware-acceleration required.`);
+      }
+
+      if (values['pixel-format'] !== undefined) {
         if (!(PIXEL_FORMATS as readonly string[]).includes(values['pixel-format'])) {
           throw new Error(`--pixel-format must be one of ${PIXEL_FORMATS.join(', ')} (got "${values['pixel-format']}").`);
         }
@@ -423,6 +463,8 @@ export function parseCommand(argv: readonly string[], { cwd, env }: { readonly c
           pixelFormat: values['pixel-format'] as PixelFormat | undefined,
           proresProfile: values['prores-profile'] as ProResProfile | undefined,
           crf: values.crf === undefined ? undefined : integer(values.crf, '--crf', 0),
+          videoBitrate: parseVideoBitrate(values['video-bitrate']),
+          hardwareAcceleration,
           muted: values.muted,
           silentAudio: values['silent-audio'],
           audioCodec: values['audio-codec'] as AudioCodec | undefined,

@@ -46,6 +46,17 @@ describe('ffmpegArgs', () => {
     expect(after(args, '-crf')).toBe('28');
   });
 
+  it.each([
+    { format: 'mp4', codec: 'h264' },
+    { format: 'mp4', codec: 'h265' },
+    { format: 'webm', codec: 'vp9' },
+  ] as const)('uses the target bitrate in place of constant quality for $codec', ({ format, codec }) => {
+    const args = ffmpegArgs({ format, codec, fps: 24, videoBitrate: 1_500_000, output: 'out' });
+    expect(args).not.toContain('-crf');
+    expect(after(args, '-b:v')).toBe('1500000');
+    expect(args.filter(arg => arg === '-b:v')).toHaveLength(1);
+  });
+
   it('stores the frames of a gif as they come', () => {
     const args = ffmpegArgs({ format: 'gif', fps: 15, output: 'frames.nut' });
     expect(args.slice(-3)).toEqual(['-c:v', 'copy', 'frames.nut']);

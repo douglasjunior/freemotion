@@ -101,6 +101,32 @@ describe('createReporter', () => {
   });
 
   describe('default mode', () => {
+    it('estimates rendering and encoding separately and clears the estimate at the last frame', () => {
+      const log = { info: vi.fn(), progress: vi.fn(), done: vi.fn(), error: vi.fn() };
+      let now = 0;
+      const reporter = createReporter({ log, now: () => now });
+
+      reporter.event({ phase: 'render', id: 'Intro', done: 20, total: 100 });
+      now = 2000;
+      reporter.event({ phase: 'render', id: 'Intro', done: 40, total: 100 });
+      now = 2500;
+      reporter.event({ phase: 'encode', id: 'Intro', done: 1, total: 100 });
+      now = 3000;
+      reporter.event({ phase: 'render', id: 'Intro', done: 80, total: 100 });
+      now = 4500;
+      reporter.event({ phase: 'encode', id: 'Intro', done: 21, total: 100 });
+      now = 4550;
+      reporter.event({ phase: 'encode', id: 'Intro', done: 100, total: 100 });
+
+      expect(log.progress.mock.calls.flat()).toEqual([
+        'Intro · 20/100 frames',
+        'Intro · 40/100 frames · 10 fps · ETA 6s',
+        'Intro · 1/100 frames',
+        'Intro · 21/100 frames · 10 fps · ETA 8s',
+        'Intro · 100/100 frames',
+      ]);
+    });
+
     it('updates logger progress and does not write JSON to stdout', () => {
       const stdout = createMockStream();
       const progressCalls: string[] = [];

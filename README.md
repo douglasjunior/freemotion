@@ -295,6 +295,8 @@ npx freemotion render --all                      # every composition, to out/
 --pixel-format <format>     Pixel format (default: yuv420p)
 --prores-profile <profile>  ProRes profile: proxy, lt, standard, hq, 4444, 4444-xq (default: hq)
 --crf <n>                   Quality for mp4/webm, lower is better (default: 18 for h264, 20 for h265, 32 for vp9)
+--video-bitrate <rate>      Target bitrate for h264, h265 or vp9 (minimum 1k, e.g. 8M or 5000k)
+--hardware-acceleration <mode>  disable, if-possible or required (default: disable)
 --audio-codec <codec>       Audio codec: aac (default for mp4/mov) or opus (default for webm)
 --muted                     Mute all audio in the rendered video
 --silent-audio              Add a silent audio track when no audio is present (or when --muted)
@@ -317,6 +319,15 @@ npx freemotion render --all                      # every composition, to out/
 
 </details>
 
+### Hardware acceleration
+
+Use `--hardware-acceleration if-possible` to try the hardware encoder and log the reason for any software fallback. Use `required` to fail if the encoder cannot start at the requested frame size and settings. When the settings allow hardware encoding, freemotion tests the encoder with one frame. Hardware acceleration speeds up encoding only. Drawing frames in Chromium usually takes most of the time.
+
+- **macOS** uses Apple VideoToolbox for H.264 (`yuv420p`), H.265 (`yuv420p` or `yuv420p10le`) and ProRes (`yuv422p10le` or `yuva444p10le` for 4444 profiles). VideoToolbox is verified on Apple silicon. Use `--video-bitrate` for H.264 or H.265 on Intel Macs.
+- **Linux and Windows** use NVIDIA NVENC for H.264 (`yuv420p`) and H.265 (`yuv420p` or `yuv420p10le`). NVENC support is unverified on an NVIDIA GPU.
+
+With hardware encoding, H.264 and H.265 default to VideoToolbox quality 70 or NVENC CQ 19. Quality and file size vary by encoder and content. Pass `--video-bitrate 8M` to set a target bitrate for H.264, H.265 or VP9 in place of CRF. ProRes uses its selected profile to determine quality. Explicit `--crf` uses software with `if-possible` and fails with `required`. GIF, PNG and SVG cannot use `required`.
+
 ### Memory
 
 Rendering a video or a GIF adapts to the memory the machine has left, so a heavy composition takes longer instead of freezing the computer:
@@ -329,6 +340,8 @@ Rendering a video or a GIF adapts to the memory the machine has left, so a heavy
 It keeps 15% of the memory free, up to 4 GB. On **WSL** that is a share of the memory of the Linux virtual machine, [half of what Windows has by default](https://learn.microsoft.com/windows/wsl/wsl-config#main-wsl-settings). If Windows itself runs out of memory while rendering, lower `memory` in `.wslconfig`.
 
 ### Machine-readable progress (`--progress json`)
+
+The terminal shows the frame count, recent frames per second and estimated time left while rendering.
 
 When running inside automated tools or dashboards, pass `--progress json` to emit one JSON object per line on `stdout`. Human informational logs and warnings are routed to `stderr`, keeping `stdout` strictly machine-parseable JSON lines (JSONL).
 
@@ -614,6 +627,8 @@ Common configuration migrations:
 | Remotion configuration | freemotion render flag |
 |---|---|
 | `Config.setCrf(...)` | `--crf` |
+| `Config.setVideoBitrate(...)` | `--video-bitrate` |
+| `Config.setHardwareAcceleration(...)` | `--hardware-acceleration` |
 | `Config.setCodec(...)` | `--codec` |
 | `Config.setConcurrency(...)` | `--concurrency` |
 | `Config.setOverwriteOutput(...)` | `--overwrite` / `--no-overwrite` |

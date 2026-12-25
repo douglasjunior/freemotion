@@ -1,3 +1,4 @@
+import { createRateTracker } from './eta.js';
 import type { Logger } from './logger.js';
 
 
@@ -39,6 +40,7 @@ export function createReporter({
   const isJson = mode === 'json';
   const lastTimes = new Map<string, number>();
   const hasEncode = new Set<string>();
+  const rates = new Map<string, ReturnType<typeof createRateTracker>>();
 
   const reportProgress = (message: string) => {
     if (log) {
@@ -66,25 +68,29 @@ export function createReporter({
         return;
       }
 
-      if (e.phase === 'encode') {
+      if (e.phase !== 'encode' && (e.phase !== 'render' || hasEncode.has(e.id))) {
+        return;
+      }
+      if (e.phase === 'encode' && !hasEncode.has(e.id)) {
         hasEncode.add(e.id);
-        const key = `default:${e.id}`;
-        const last = lastTimes.get(key) ?? -Infinity;
-        const currentTime = now();
-        const isFinal = e.done === e.total;
-        if (isFinal || currentTime - last >= throttleMs) {
-          lastTimes.set(key, currentTime);
-          reportProgress(`${e.id} · ${e.done}/${e.total} frames`);
-        }
-      } else if (e.phase === 'render' && !hasEncode.has(e.id)) {
-        const key = `default:${e.id}`;
-        const last = lastTimes.get(key) ?? -Infinity;
-        const currentTime = now();
-        const isFinal = e.done === e.total;
-        if (isFinal || currentTime - last >= throttleMs) {
-          lastTimes.set(key, currentTime);
-          reportProgress(`${e.id} · ${e.done}/${e.total} frames`);
-        }
+        rates.delete(e.id);
+      }
+
+      const key = `default:${e.id}`;
+      const last = lastTimes.get(key) ?? -Infinity;
+      const currentTime = now();
+      const isFinal = e.done === e.total;
+      let rate: string | undefined;
+      if (isFinal) {
+        rates.delete(e.id);
+      } else {
+        const tracker = rates.get(e.id) ?? createRateTracker();
+        rates.set(e.id, tracker);
+        rate = tracker(currentTime, e.done, e.total);
+      }
+      if (isFinal || currentTime - last >= throttleMs) {
+        lastTimes.set(key, currentTime);
+        reportProgress(`${e.id} · ${e.done}/${e.total} frames${rate ? ` · ${rate}` : ''}`);
       }
     },
   };

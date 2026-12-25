@@ -139,6 +139,44 @@ describe('parseCommand', () => {
     });
   });
 
+  it.each([
+    ['8M', 8_000_000],
+    ['5000k', 5_000_000],
+    ['512K', 512_000],
+    ['1.5m', 1_500_000],
+    ['500000', 500_000],
+    ['.001M', 1000],
+    ['1.001k', 1001],
+  ])('parses a video bitrate of %s into %i bits per second', (rate, bits) => {
+    expect(parse('render', 'Intro', '--video-bitrate', rate)).toMatchObject({ options: { videoBitrate: bits } });
+  });
+
+  it.each(['0', '0.1', '999', '0.9k', '0M', '-1M', '', '5Mbps', 'NaN', '0x10', '8M ', '8M\n'])('rejects a video bitrate of "%s"', (rate) => {
+    expect(() => parse('render', 'Intro', `--video-bitrate=${rate}`)).toThrow(/--video-bitrate must be at least 1k/);
+  });
+
+  it('rejects using --video-bitrate with CRF or ProRes', () => {
+    expect(() => parse('render', 'Intro', '--video-bitrate', '8M', '--crf', '0')).toThrow(/--video-bitrate or --crf/);
+    expect(() => parse('render', 'Intro', '-o', 'intro.mov', '--video-bitrate', '8M')).toThrow(/--video-bitrate cannot be used with prores/);
+  });
+
+  it.each(['gif', 'png', 'svg'])('rejects bitrate and required hardware encoding for %s', (format) => {
+    expect(() => parse('render', 'Intro', '--format', format, '--video-bitrate', '8M')).toThrow(/does not support --video-bitrate/);
+    expect(() => parse('render', 'Intro', '--format', format, '--hardware-acceleration', 'required')).toThrow(/does not support --hardware-acceleration required/);
+    expect(parse('render', 'Intro', '--format', format, '--hardware-acceleration', 'if-possible')).toMatchObject({
+      options: { hardwareAcceleration: 'if-possible' },
+    });
+  });
+
+  it.each(['disable', 'if-possible', 'required'])('parses hardware acceleration mode %s', (mode) => {
+    expect(parse('render', 'Intro', '--hardware-acceleration', mode)).toMatchObject({ options: { hardwareAcceleration: mode } });
+  });
+
+  it('defaults to disabled hardware acceleration and rejects unknown modes', () => {
+    expect(parse('render', 'Intro')).toMatchObject({ options: { hardwareAcceleration: 'disable' } });
+    expect(() => parse('render', 'Intro', '--hardware-acceleration', 'auto')).toThrow(/--hardware-acceleration must be one of/);
+  });
+
   it('parses audio flags for mp4, webm and mov', () => {
     expect(parse('render', 'Intro', '--muted')).toMatchObject({
       options: { muted: true },
@@ -220,6 +258,7 @@ describe('parseCommand', () => {
     [['render', 'A', '--codec', 'h264', '--prores-profile', 'hq'], /--prores-profile is only valid with prores codec/],
     [['render', 'A', '-o', 'out.mov', '--prores-profile', 'lossless'], /--prores-profile must be one of/],
     [['render', 'A', '--pixel-format', 'rgb24'], /--pixel-format must be one of/],
+    [['render', 'A', '--pixel-format='], /--pixel-format must be one of/],
     [['render', 'A', '--codec', 'h264', '--pixel-format', 'yuva420p'], /Codec "h264" does not support pixel format "yuva420p"/],
     [['render', 'A', '-o', 'out.webm', '--pixel-format', 'yuv422p'], /Codec "vp9" does not support pixel format "yuv422p"/],
     [['render', 'A', '-o', 'out.mov', '--pixel-format', 'yuv420p'], /Codec "prores" does not support pixel format "yuv420p"/],

@@ -1,4 +1,6 @@
-import { copyFileSync, existsSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { centerPixel, ensureSkillClips, expectColor, FIXTURE, hasEncoder, pixelAt, probe, REPO, rightmostDarkPixel, run } from '../helpers.js';
@@ -31,6 +33,37 @@ describe('freemotion render', () => {
     expect(probe(file)).toMatchObject({ codec_name: 'h264', width: 64, height: 64, pix_fmt: 'yuv420p', nb_read_frames: '10', color_space: 'bt709' });
     expectColor(centerPixel(file, 2), RED, 6);
     expectColor(centerPixel(file, 7), BLUE, 6);
+  });
+
+  it('writes the requested bitrate into the x264 encoder settings in the file', async () => {
+    const output = join(OUT, 'bitrate.mp4');
+    const result = await run(['render', 'Colors', '--video-bitrate', '512K', '-o', output], FIXTURE);
+    expect(result.code, result.stderr).toBe(0);
+    const bitstream = execFileSync('ffmpeg', ['-v', 'error', '-i', output, '-c:v', 'copy', '-f', 'h264', '-']);
+    // The x264 settings in the SEI report the target even for clips that compress well below it.
+    const settings = bitstream.toString('latin1');
+    expect(settings).toMatch(/\brc=abr\b/);
+    expect(settings).toMatch(/\bbitrate=512\b/);
+  });
+
+  it('renders a valid video when hardware acceleration is optional', async () => {
+    const output = join(OUT, 'optional-hardware.mp4');
+    const { code, stdout, stderr } = await run(['render', 'Colors', '--hardware-acceleration', 'if-possible', '-o', output], FIXTURE);
+    expect(code, stderr).toBe(0);
+    expect(stdout).toMatch(/Encoding with (?:libx264 \(software\)|h264_(?:videotoolbox|nvenc) \(hardware accelerated\))\./);
+    expect(probe(output)).toMatchObject({ codec_name: 'h264', pix_fmt: 'yuv420p', nb_read_frames: '10' });
+  });
+
+  it('fails when hardware acceleration is required with CRF and removes temporary files', async () => {
+    const output = join(OUT, 'required-hardware.mp4');
+    const temp = mkdtempSync(join(tmpdir(), 'required-hardware-'));
+    const args = ['render', 'Colors', '--no-build-cache', '--hardware-acceleration', 'required', '--crf', '18', '-o', output];
+    const { code, stderr } = await run(args, FIXTURE, { TMPDIR: temp, TEMP: temp, TMP: temp });
+
+    expect(code).toBe(1);
+    expect(stderr).toMatch(/--hardware-acceleration required.*--crf.*--video-bitrate/);
+    expect(existsSync(output)).toBe(false);
+    expect(readdirSync(temp).filter(name => name.startsWith('freemotion-'))).toEqual([]);
   });
 
   it('renders a still PNG of one frame, losslessly', async () => {
