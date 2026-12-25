@@ -222,7 +222,7 @@ When the studio connects, it calls `onReady` and then `onState`, `onTimeline` an
 | `onFrame({ compositionId, frame, playing })` | The frame changed: up to 10 times per second during playback, and always for the frame where it stops. |
 | `onTimeline({ compositionId, sequences })` | The studio found the named sequences, or they changed. Each has a `name`, a `track`, and goes from `from` to the frame before `to`. |
 | `onSelect({ compositionId, sequence })` | Someone clicked a sequence of the timeline. |
-| `onError(error)` | The project does not compile (`kind: 'build'`), compiles but fails to start (`'load'`) or has a composition that fails to draw (`'render'`). `null` when it works again. |
+| `onError(error)` | The project does not compile (`kind: 'build'`, and `file` is the path from the folder of the project), compiles but fails to start (`'load'`) or has a composition that fails to draw (`'render'`). `null` when it works again. |
 
 | Command | What it does |
 |---|---|

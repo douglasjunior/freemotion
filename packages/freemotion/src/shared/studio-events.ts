@@ -16,5 +16,5 @@ export type BuildAnswer = {
   /** The number of the question, because a slow answer can come after a newer one. */
   readonly question: number;
   /** `null` when all that the project uses compiles. */
-  readonly error: { readonly message: string; readonly stack: string } | null;
+  readonly error: { readonly file?: string; readonly message: string; readonly stack: string } | null;
 };
