@@ -60,7 +60,7 @@ The ffmpeg binaries that `ffmpeg-static` downloads are GPL-licensed. They live i
 
 - ⚛️ **It's just React.** Components, props, hooks, CSS, SVG, fonts and any npm package. If it renders in a browser, it renders in your video.
 - 🎞️ **Frame-perfect by design.** Everything derives from `useCurrentFrame()`. Any frame can be drawn on its own, in any order, so renders are deterministic and run in parallel.
-- ⚡ **Fast.** Several Chromium tabs capture frames at once and stream them straight into ffmpeg. The 10-second, 720p video above renders in about 5 seconds on a laptop.
+- ⚡ **Fast.** Several headless browsers capture frames at once and stream them straight into ffmpeg. The 10-second, 720p video above renders in about 5 seconds on a laptop.
 - 🔥 **A live studio.** Scrub the timeline, step frame by frame, switch compositions and see every edit instantly with hot reload.
 - 🌐 **Plays on the web, too.** `<Player>` runs any composition inside a React page, and `<ScrollPlayer>` turns the page scroll into the timeline: scroll down to play, up to rewind.
 - 🧩 **Built on Vite.** Your `vite.config`, aliases, CSS tooling and plugins keep working. `public/` files are served as they are.
@@ -122,7 +122,7 @@ Under the hood:
 | | |
 |---|---|
 | **`freemotion studio`** | Starts a Vite dev server whose home page is the studio, with your compositions loaded and hot reload on. |
-| **`freemotion render`** | Bundles the project with Vite, opens it in several headless Chromium tabs and, for each frame, draws it, waits for fonts, images and [`delayRender()`](#async-data-delayrender) holds, captures a PNG and pipes it to ffmpeg, in order. For an [animated SVG](#animated-svg), one tab records the DOM of every frame instead. |
+| **`freemotion render`** | Bundles the project with Vite, opens it in several headless browsers and, for each frame, draws it, waits for fonts, images and [`delayRender()`](#async-data-delayrender) holds, captures a PNG and pipes it to ffmpeg, in order. For an [animated SVG](#animated-svg), one tab records the DOM of every frame instead. |
 | **`<Player>`** | Draws a composition inside your own React app, scaled to fit its container. |
 
 ## 🎬 Studio
@@ -299,7 +299,7 @@ npx freemotion render --all                      # every composition, to out/
 --muted                     Mute all audio in the rendered video
 --silent-audio              Add a silent audio track when no audio is present (or when --muted)
 --overwrite                 Overwrite existing output files (default: true, use --no-overwrite to prevent)
---concurrency <n>           Most browser tabs rendering in parallel; fewer when memory runs low (default: half the CPU cores, up to 8)
+--concurrency <n>           Most browsers rendering in parallel; fewer when memory runs low (default: half the CPU cores, up to 8)
 --recycle-tabs <n>          Recreate each tab after n frames to bound memory (default: 1000; 0 disables)
 --timeout <ms>              Maximum wait time for delayRender holds in ms (default: 30000)
 --video-cache-mb <mb>       Memory limit for decoded video frames in MB (default: 512)
@@ -321,10 +321,10 @@ npx freemotion render --all                      # every composition, to out/
 
 Rendering a video or a GIF adapts to the memory the machine has left, so a heavy composition takes longer instead of freezing the computer:
 
-- It starts with one browser tab and opens the others, up to `--concurrency`, only while there is memory to spare. When memory runs low it closes them, down to one, and waits before opening them again.
+- It starts with one headless browser and opens the others, up to `--concurrency`, only while there is memory to spare. When memory runs low it closes them, down to one, and waits before opening them again.
 - At most four videos are decoded at a time, and one when memory is low. A composition can show more: they take turns, and it takes longer.
 - ffmpeg uses a limited number of threads, since each one holds frames in memory.
-- If memory is still about to run out with a single tab, the render stops with an error. Close other programs or render at a smaller size with `--scale`.
+- If memory is still about to run out with a single browser, the render stops with an error. Close other programs or render at a smaller size with `--scale`.
 
 It keeps 15% of the memory free, up to 4 GB. On **WSL** that is a share of the memory of the Linux virtual machine, [half of what Windows has by default](https://learn.microsoft.com/windows/wsl/wsl-config#main-wsl-settings). If Windows itself runs out of memory while rendering, lower `memory` in `.wslconfig`.
 
