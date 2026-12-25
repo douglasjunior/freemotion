@@ -1,27 +1,27 @@
-import type { DevEnvironment, Plugin } from 'vite';
+import { stripVTControlCharacters } from 'node:util';
+import { normalizePath, type Plugin } from 'vite';
 
-import { CHECK_FILES_EVENT, FIXED_FILES_EVENT } from '../shared/studio-events.js';
+import { BUILD_ERROR_EVENT, CHECK_BUILD_EVENT, type BuildAnswer } from '../shared/studio-events.js';
+
+import { findCompileError } from './compile-error.js';
 
 
-/** Whether a file that did not compile does now, or the project no longer uses it. */
-async function isFixed(environment: DevEnvironment, file: string): Promise<boolean> {
-  const modules = [...environment.moduleGraph.getModulesByFile(file) ?? []].filter(({ importers }) => importers.size > 0);
-  try {
-    await Promise.all(modules.map(({ url }) => environment.transformRequest(url)));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Tells the studio which of the files that did not compile are fixed. Vite only tells when one breaks. */
-export function buildErrorsPlugin(): Plugin {
+/** Tells the Studio what keeps the project from compiling. Vite only tells when something breaks, and not when it is fixed. */
+export function buildErrorsPlugin(entry: string): Plugin {
   return {
     name: 'freemotion:build-errors',
     configureServer({ environments: { client } }) {
-      client.hot.on(CHECK_FILES_EVENT, async (files: readonly string[], sender) => {
-        const fixed = await Promise.all(files.map(file => isFixed(client, file)));
-        sender.send(FIXED_FILES_EVENT, files.filter((_, i) => fixed[i]));
+      client.hot.on(CHECK_BUILD_EVENT, async (question: number, sender) => {
+        const project = client.moduleGraph.getModuleById(normalizePath(entry));
+        const error = project ? await findCompileError(client, project) : null;
+        const answer: BuildAnswer = {
+          question,
+          error: error && {
+            message: stripVTControlCharacters(error.message),
+            stack: stripVTControlCharacters(error.stack ?? ''),
+          },
+        };
+        sender.send(BUILD_ERROR_EVENT, answer);
       });
     },
   };

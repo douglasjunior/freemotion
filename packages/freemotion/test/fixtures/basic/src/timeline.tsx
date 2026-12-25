@@ -2,6 +2,7 @@
 import { defineComposition, Sequence, Series, useCurrentFrame } from 'freemotion';
 import { StrictMode, Suspense, use } from 'react';
 
+import { Captions } from './timeline-captions';
 import { Ending } from './timeline-ending';
 
 
@@ -14,12 +15,6 @@ const Broken = (): never => {
 
 /** Its sequence only exists from the second frame on, on a track that no other sequence uses. */
 const Late = () => (useCurrentFrame() > 0 ? <Sequence name="Late" track="clip" durationInFrames={1}><div /></Sequence> : null);
-
-/** The captions arrive when the page gets a `captions` event. */
-const captions = new Promise<readonly string[]>((resolve) => {
-  window.addEventListener('captions', () => resolve(['Hello', 'Goodbye']), { once: true });
-});
-const Captions = () => use(captions).map((text, i) => <Sequence key={text} name={text} from={i * 30} durationInFrames={30}><div /></Sequence>);
 
 const Timeline = () => (
   <StrictMode>

@@ -2,6 +2,7 @@ import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright-core';
 
+import { FAILED_START_EVENT, PROJECT_CHANGE_EVENT } from '../../src/shared/studio-events.js';
 import { FIXTURE, REPO, startStudio, type Studio } from '../helpers.js';
 
 
@@ -10,6 +11,7 @@ import { FIXTURE, REPO, startStudio, type Studio } from '../helpers.js';
 const PROJECT = join(REPO, 'test/.tmp/timeline-e2e');
 const PACKAGE = join(PROJECT, 'node_modules/freemotion');
 const ENTRY_FILE = join(PROJECT, 'src/compositions.tsx');
+const CAPTIONS_FILE = join(PROJECT, 'src/captions.ts');
 const ENDING_FILE = join(PROJECT, 'src/timeline-ending.tsx');
 const SEQUENCES = ['Scene', 'Opening', 'Broken', 'Loading', 'Ending, with a name that does not fit in its bar', 'Credits', 'Music'];
 
@@ -30,7 +32,9 @@ describe('studio timeline', () => {
     for (const path of ['package.json', 'dist']) {
       cpSync(join(REPO, path), join(PACKAGE, path), { recursive: true });
     }
-    cpSync(join(FIXTURE, 'src'), join(PROJECT, 'src'), { recursive: true });
+    for (const path of ['src', 'scroll.html']) {
+      cpSync(join(FIXTURE, path), join(PROJECT, path), { recursive: true });
+    }
     studio = await startStudio(PROJECT, { cli: join(PACKAGE, 'dist/node/cli.js') });
     browser = await chromium.launch();
   });
@@ -90,6 +94,41 @@ describe('studio timeline', () => {
     await page.waitForURL(/frame=11/);
   });
 
+  it('leaves the other pages of the project as they are when a file fails to start', async () => {
+    const source = readFileSync(ENDING_FILE, 'utf8');
+    const connection = page.waitForEvent('websocket');
+    await page.goto(`${studio.url}scroll.html`);
+    await page.locator('[data-freemotion-stage]').first().waitFor();
+    const devServer = await connection;
+    const received = (event: string) => devServer.waitForEvent('framereceived', ({ payload }) => payload.includes(event));
+    const failure = received(FAILED_START_EVENT);
+    let change;
+    try {
+      writeFileSync(ENDING_FILE, `throw new Error('No API key');\n${source}`);
+      await failure;
+      change = received(PROJECT_CHANGE_EVENT);
+    } finally {
+      writeFileSync(ENDING_FILE, source);
+    }
+    await change; // A page that loads again closes this connection.
+    expect(await page.locator('[data-freemotion-stage]').count()).toBe(2);
+  });
+
+  it('has the scrubber and the sequences on the same line of time', async () => {
+    const scrubber = page.getByRole('slider', { name: 'Timeline' });
+    const playhead = page.locator('[data-freemotion-playhead]');
+    const { y, height } = (await scrubber.boundingBox())!;
+    for (const [name, frame] of [['Music', 0], ['Credits', 11], ['Opening', 0]] as const) {
+      const { x } = (await bar(name).boundingBox())!;
+      await page.mouse.click(x + 1, y + height / 2);
+      await expect.poll(() => scrubber.inputValue()).toBe(String(frame));
+      await expect.poll(async () => (await playhead.boundingBox())!.x).toBeCloseTo(x, 0);
+    }
+    const music = (await bar('Music').boundingBox())!;
+    await page.mouse.click(music.x + music.width - 1, y + height / 2);
+    await expect.poll(() => scrubber.inputValue()).toBe('59');
+  });
+
   it('keeps long names in one line, with the whole name in the title', async () => {
     const long = bar('Ending, with a name that does not fit in its bar');
     await expect.poll(() => long.getAttribute('title')).toBe('Ending, with a name that does not fit in its bar · 10–15');
@@ -123,16 +162,17 @@ describe('studio timeline', () => {
     await bar('Credits').waitFor();
   });
 
-  it('shows the error of a project that does not load, and comes back once it is fixed', async () => {
-    const source = readFileSync(ENTRY_FILE, 'utf8');
+  it.each([
+    ['the entry', ENTRY_FILE],
+    ['a component', ENDING_FILE],
+    ['a file without components', CAPTIONS_FILE],
+  ])('shows the error when %s compiles but fails to start, and comes back once it is fixed', async (_, file) => {
+    const source = readFileSync(file, 'utf8');
     try {
-      const failure = page.waitForEvent('console', message => message.text().includes('No API key'));
-      writeFileSync(ENTRY_FILE, `throw new Error('No API key');\n${source}`);
-      await failure; // Vite keeps what was open.
-      await page.reload();
+      writeFileSync(file, `throw new Error('No API key');\n${source}`);
       await page.getByText('No API key', { exact: true }).waitFor();
     } finally {
-      writeFileSync(ENTRY_FILE, source);
+      writeFileSync(file, source);
     }
     await bar('Credits').waitFor();
   });

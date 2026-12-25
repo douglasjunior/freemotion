@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { chromium, type Browser, type FrameLocator, type Page, type WebSocket } from 'playwright-core';
 
 import type { connectStudio, PickMode, StudioConnection, StudioError, StudioFrame, StudioPick, StudioSelection, StudioSnapshot, StudioState, StudioTimeline } from '../../src/embed/index.js';
-import { FIXED_FILES_EVENT } from '../../src/shared/studio-events.js';
+import { BUILD_ERROR_EVENT } from '../../src/shared/studio-events.js';
 import { FIXTURE, REPO, startStudio, type Studio } from '../helpers.js';
 
 
@@ -237,6 +237,13 @@ describe('a page that embeds the studio', () => {
         await expect.poll(() => last('state')).toMatchObject({ range: null });
       });
 
+      it('is selected from the space beside the sequences', async () => {
+        await page.keyboard.down('Shift');
+        await drag(1.01, 0.505);
+        await page.keyboard.up('Shift');
+        await expect.poll(() => last('state')).toMatchObject({ range: { from: 30, to: 60 } });
+      });
+
       it('is not selected when Esc is pressed before the end', async () => {
         const music = (await inside.getByRole('button', { name: 'Music' }).boundingBox())!;
         await inside.locator('main').click();
@@ -374,7 +381,7 @@ describe('a page that embeds the studio', () => {
         await expect.poll(() => last('error')).toMatchObject({ kind: 'build', message: expect.stringContaining('timeline-ending.tsx') });
 
         // A change in another file does not fix this one.
-        const checked = devServer.waitForEvent('framereceived', ({ payload }) => payload.includes(FIXED_FILES_EVENT));
+        const checked = devServer.waitForEvent('framereceived', ({ payload }) => payload.includes(BUILD_ERROR_EVENT));
         writeFileSync(OTHER, `${readFileSync(OTHER, 'utf8')}\n`);
         await checked;
         await state(); // The Studio answers in order, so what it had to say about the error came before.
@@ -385,6 +392,21 @@ describe('a page that embeds the studio', () => {
       await expect.poll(() => last('error')).toBeNull();
     });
 
+    it.each(['captions.ts', 'captions.json'])('keeps what is on the screen when %s, that a component uses, does not compile', async (name) => {
+      const file = join(PROJECT, 'src', name);
+      const source = readFileSync(file, 'utf8');
+      await page.evaluate(() => window.studio.set({ muted: true }));
+      try {
+        writeFileSync(file, `${source}\nconst = ;`);
+        await expect.poll(() => last('error')).toMatchObject({ kind: 'build' });
+      } finally {
+        writeFileSync(file, source);
+      }
+      await expect.poll(() => last('error')).toBeNull();
+      await expect.poll(state).toMatchObject({ muted: true });
+      expect(await count('ready')).toBe(1);
+    });
+
     it('still reports a file that breaks while another one is fixed', async () => {
       const ending = readFileSync(ENDING, 'utf8');
       const other = readFileSync(OTHER, 'utf8');
@@ -392,13 +414,9 @@ describe('a page that embeds the studio', () => {
         writeFileSync(ENDING, `${ending}\nconst = ;`);
         await expect.poll(() => last('error')).toMatchObject({ message: expect.stringContaining('timeline-ending.tsx') });
 
-        const fixed = devServer.waitForEvent('framereceived', ({ payload }) => payload.includes(FIXED_FILES_EVENT) && payload.includes('timeline-ending.tsx'));
         writeFileSync(ENDING, ending);
         writeFileSync(OTHER, `${other}\nconst = ;`);
-        await fixed;
         await expect.poll(() => last('error')).toMatchObject({ kind: 'build', message: expect.stringContaining('shot-mix.tsx') });
-        await state(); // The Studio answers in order, so what it had to say about the error came before.
-        expect(await last('error')).toMatchObject({ kind: 'build' });
       } finally {
         writeFileSync(ENDING, ending);
         writeFileSync(OTHER, other);
@@ -438,24 +456,31 @@ describe('a page that embeds the studio', () => {
     });
   });
 
-  it.each([
-    ['does not compile', 'build', 'const = ;', 'Unexpected token'],
-    ['fails to start', 'load', 'throw new Error(\'No API key\');', 'No API key'],
-  ])('connects to a project that %s, and again once it is fixed', async (_, kind, code, message) => {
+  it('connects to a project that does not compile, and again once it is fixed', async () => {
     const source = readFileSync(ENTRY, 'utf8');
     await openPage();
     await connected();
     try {
-      const failure = page.waitForEvent('console', output => output.text().includes('Failed to reload'));
-      writeFileSync(ENTRY, `${code}\n${source}`);
-      await failure;
+      writeFileSync(ENTRY, `${source}\nconst = ;`);
+      await expect.poll(() => last('error')).toMatchObject({ kind: 'build' });
       await page.reload();
       await connected();
-      await expect.poll(() => last('ready')).toMatchObject({
-        compositions: [], state: null, error: { kind, message: expect.stringContaining(message) },
-      });
+      await expect.poll(() => last('ready')).toMatchObject({ compositions: [], state: null, error: { kind: 'build' } });
     } finally {
       writeFileSync(ENTRY, source);
+    }
+    await expect.poll(() => last('ready')).toMatchObject({ state: { compositionId: 'Timeline' }, error: null });
+  });
+
+  it('tells when a file compiles but fails to start, and when it works again', async () => {
+    const source = readFileSync(ENDING, 'utf8');
+    await openPage();
+    await connected();
+    try {
+      writeFileSync(ENDING, `throw new Error('No API key');\n${source}`);
+      await expect.poll(() => last('error')).toMatchObject({ kind: 'load', message: 'No API key' });
+    } finally {
+      writeFileSync(ENDING, source);
     }
     await expect.poll(() => last('ready')).toMatchObject({ state: { compositionId: 'Timeline' }, error: null });
   });

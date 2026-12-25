@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer, request as createServerRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -40,7 +40,6 @@ describe('public-dir', () => {
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
     });
-    rmSync(tempDir, { recursive: true, force: true });
   });
 
   describe('serving files', () => {

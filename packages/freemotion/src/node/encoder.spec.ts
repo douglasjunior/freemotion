@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -14,10 +14,6 @@ describe('startEncoder', () => {
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'freemotion-encoder-'));
-  });
-
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
   });
 
   it('hands every image to ffmpeg', async () => {

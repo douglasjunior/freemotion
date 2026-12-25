@@ -1,35 +1,32 @@
 import { EMBED_OPTIONS_ID, type EmbedOptions } from '../../shared/embed-options.js';
-import { CHECK_FILES_EVENT, FIXED_FILES_EVENT, PROJECT_CHANGE_EVENT } from '../../shared/studio-events.js';
+import { BUILD_ERROR_EVENT, CHECK_BUILD_EVENT, PROJECT_CHANGE_EVENT, type BuildAnswer } from '../../shared/studio-events.js';
 import type { HotImportMeta } from '../hot.js';
 
 import { EmbedChannel } from './channel.js';
 
 
-type BuildError = { readonly message: string; readonly stack: string };
-type ViteError = { readonly err: BuildError & { readonly id?: string } };
-
 /** Tells the page when the project stops compiling, and when all that it uses compiles again. */
 function reportBuildErrors(channel: EmbedChannel): void {
-  const errors = new Map<string, BuildError>();
-  const report = () => channel.setError('build', [...errors.values()].at(-1) ?? null);
-
   const hot = (import.meta as HotImportMeta).hot;
-  hot?.on<ViteError>('vite:error', ({ err: { id = '', message, stack } }) => {
-    errors.set(id, { message, stack });
-    report();
-  });
-
-  // An update can come from another file, so only the server knows if the ones that failed still do.
-  const checkFiles = () => {
-    if (errors.size > 0) {
-      hot?.send(CHECK_FILES_EVENT, [...errors.keys()]);
+  let mayBeBroken = false;
+  let lastQuestion = 0;
+  const check = () => {
+    if (mayBeBroken) {
+      lastQuestion += 1;
+      hot?.send(CHECK_BUILD_EVENT, lastQuestion);
     }
   };
-  hot?.on(PROJECT_CHANGE_EVENT, checkFiles);
-  hot?.on('vite:afterUpdate', checkFiles);
-  hot?.on<readonly string[]>(FIXED_FILES_EVENT, (files) => {
-    files.forEach(file => errors.delete(file));
-    report();
+  hot?.on('vite:error', () => {
+    mayBeBroken = true;
+    check();
+  });
+  hot?.on(PROJECT_CHANGE_EVENT, check);
+  hot?.on('vite:afterUpdate', check);
+  hot?.on<BuildAnswer>(BUILD_ERROR_EVENT, ({ question, error }) => {
+    if (question === lastQuestion) {
+      mayBeBroken = error !== null;
+      channel.setError('build', error);
+    }
   });
 }
 

@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -46,11 +46,6 @@ describe('startVideoFrameServer', () => {
 
   afterAll(async () => {
     await server.close();
-    try {
-      rmSync(tmpDir, { recursive: true, force: true });
-    } catch {
-      // Ignore
-    }
   });
 
   it('rejects remote URLs with 400 and actionable guidance', async () => {

@@ -3,8 +3,18 @@
 /** To the Studio: a file of the project changed. Vite itself says nothing about a file that never loaded. */
 export const PROJECT_CHANGE_EVENT = 'freemotion:project-change';
 
-/** To the server, with the files that did not compile: asks which ones are fixed. */
-export const CHECK_FILES_EVENT = 'freemotion:check-files';
+/** To the Studio: a file that changed compiles, but throws while it starts, so the previous version is still there. */
+export const FAILED_START_EVENT = 'freemotion:failed-start';
 
-/** The answer, with the ones that compile now or that the project no longer uses. */
-export const FIXED_FILES_EVENT = 'freemotion:fixed-files';
+/** To the server, with the number of the question: asks if the project compiles. */
+export const CHECK_BUILD_EVENT = 'freemotion:check-build';
+
+/** The answer, a `BuildAnswer`. */
+export const BUILD_ERROR_EVENT = 'freemotion:build-error';
+
+export type BuildAnswer = {
+  /** The number of the question, because a slow answer can come after a newer one. */
+  readonly question: number;
+  /** `null` when all that the project uses compiles. */
+  readonly error: { readonly message: string; readonly stack: string } | null;
+};

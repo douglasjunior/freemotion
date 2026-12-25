@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -52,14 +52,10 @@ describe('globDirectories', () => {
   let root: string;
 
   beforeEach(() => {
-    root = realpathSync(mkdtempSync(join(tmpdir(), 'freemotion-glob-')));
+    root = mkdtempSync(join(tmpdir(), 'freemotion-glob-'));
     mkdirSync(join(root, 'shorts/2026'), { recursive: true });
     mkdirSync(join(root, 'shorts/node_modules/package'), { recursive: true });
     mkdirSync(join(root, 'shared/music'), { recursive: true });
-  });
-
-  afterEach(() => {
-    rmSync(root, { recursive: true, force: true });
   });
 
   const directoriesOf = async (folder: string, includesSubfolders: boolean) =>

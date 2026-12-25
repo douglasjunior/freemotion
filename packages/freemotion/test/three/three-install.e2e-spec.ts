@@ -1,5 +1,5 @@
 import { execSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -10,17 +10,13 @@ import { REPO, run, startStudio } from '../helpers.js';
 // Inside the monorepo the packages are workspace links, which Vite never pre-bundles, so this
 // installs the packed tarballs with npm into a project created by `freemotion init`, outside the
 // repository, the way users get them.
-// The real path matters on Windows: the temporary folder may come as a short name (`RUNNER~1`), and
-// Vite's dev server refuses to serve files from those.
-const WORKSPACE = realpathSync.native(mkdtempSync(join(tmpdir(), 'freemotion-three-install-')));
+const WORKSPACE = mkdtempSync(join(tmpdir(), 'freemotion-three-install-'));
 const PROJECT = join(WORKSPACE, 'app');
 
 /** Goes through a shell because, on Windows, npm and pnpm are scripts that only a shell can start. */
 const shell = (command: string, cwd: string) => execSync(command, { cwd, stdio: ['ignore', 'ignore', 'inherit'] });
 
 const tarball = (prefix: string) => join(WORKSPACE, readdirSync(WORKSPACE).find(file => file.startsWith(prefix) && file.endsWith('.tgz'))!);
-
-afterAll(() => rmSync(WORKSPACE, { recursive: true, force: true }));
 
 it('opens a <ThreeCanvas> composition in the studio of a new project', async () => {
   const created = await run(['init', 'app'], WORKSPACE);

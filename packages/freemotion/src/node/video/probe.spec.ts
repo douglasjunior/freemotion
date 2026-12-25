@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -120,12 +120,6 @@ describe('probeMedia', () => {
       'yuv420p',
       sampleVideo,
     ], { stdio: 'ignore' });
-  });
-
-  afterAll(() => {
-    if (tmpDir) {
-      rmSync(tmpDir, { recursive: true, force: true });
-    }
   });
 
   beforeEach(() => {

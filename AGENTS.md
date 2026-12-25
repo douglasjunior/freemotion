@@ -31,7 +31,7 @@ packages/freemotion/
 │   │   ├── main.tsx, studio.tsx  # `freemotion studio`
 │   │   ├── studio-view.ts    # What the Studio shows and every change to it (pure reducer)
 │   │   ├── use-studio-view.ts # Keeps it in React and in the URL, and moves it forward while it plays
-│   │   ├── timeline.tsx, timeline-layout.ts, timeline-drag.ts, keys.ts, theme.ts, hot.ts
+│   │   ├── timeline.tsx, scrubber.tsx, timeline-layout.ts, timeline-drag.ts, keys.ts, theme.ts, hot.ts
 │   │   ├── timeline-discovery.tsx # Finds every named sequence of a composition for the timeline
 │   │   ├── timeline-watch.ts # Keeps the timeline up to date with edits, loaded data and playback
 │   │   ├── render-page.tsx   # Page the renderer drives in headless Chromium
@@ -46,7 +46,9 @@ packages/freemotion/
 │       ├── cli.ts            # bin entry
 │       ├── args.ts           # Argument parsing and help texts
 │       ├── vite-config.ts    # Vite plugin: virtual entry, runtime alias, studio HTML, render HTML
-│       ├── build-errors-plugin.ts # Tells an embedded Studio which files compile again
+│       ├── build-errors-plugin.ts # Tells an embedded Studio what keeps the project from compiling
+│       ├── failed-updates-plugin.ts # Tells the Studio when a file compiles but throws while it starts, to load it again
+│       ├── compile-error.ts  # Finds what doesn't compile in a module and all that it imports
 │       ├── render.ts         # Build → preview server → Chromium tabs → ffmpeg
 │       ├── video/            # Frame server, decoding and LRU cache
 │       ├── audio/            # Audio collection, planning and mixing
@@ -89,7 +91,7 @@ packages/three/               # @free-motion/three (ThreeCanvas)
 - Style is enforced by ESLint with `@stylistic` (no Prettier). Run `pnpm lint:fix` before committing.
 - `spring()` and `measureSpring()` return the same values as Remotion's.
 - Public API changes go together with the README (API table, examples) and tests.
-- Unit tests live next to the code as `*.spec.ts(x)` and run in Node; React output is checked with `renderToStaticMarkup`. Specs that run ffmpeg directly use `hasFfmpeg` from `test/ffmpeg.ts`. Anything that needs Chromium or the CLI belongs in `test/<area>/*.e2e-spec.ts`, which runs against `dist/`. That suite runs on Linux, macOS and Windows, so it can't depend on Unix commands or paths.
+- Unit tests live next to the code as `*.spec.ts(x)` and run in Node; React output is checked with `renderToStaticMarkup`. Specs that run ffmpeg directly use `hasFfmpeg` from `test/ffmpeg.ts`. `test/temp-dir.ts` gives each run its own `tmpdir()` and deletes it in the end, so specs don't clean what they create there. Anything that needs Chromium or the CLI belongs in `test/<area>/*.e2e-spec.ts`, which runs against `dist/`. That suite runs on Linux, macOS and Windows, so it can't depend on Unix commands or paths.
 - Tests never wait for a fixed time (`sleep`, `waitForTimeout`, forced delays): wait for the condition with `waitFor`, `act`, `find*` or Playwright's locators. What a page shows is read with `expect.poll`, never once, because it can change a moment later.
 - Pull requests run only the tests they affect; pushes to `main` run all of them. `.github/scripts/select-tests.js` maps paths to e2e areas, and a path it does not list runs everything.
 - Error messages are written for the user of the CLI: say what is wrong and what to do.

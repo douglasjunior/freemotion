@@ -132,7 +132,7 @@ npx freemotion studio [options]
 ```
 
 <p align="center">
-  <img src=".github/assets/studio.png" alt="The freemotion studio: a composition picker in the header, the video in the middle and a timeline with play and loop buttons at the bottom." width="800">
+  <img src=".github/assets/studio.png" alt="The freemotion studio: a composition picker in the header, the video in the middle, the timeline below it, and the play, loop and mute buttons at the bottom." width="800">
 </p>
 
 ### CLI Options
