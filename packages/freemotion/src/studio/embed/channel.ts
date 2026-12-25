@@ -37,6 +37,8 @@ function isForStudio(data: unknown): data is IncomingMessage {
 
 const isSameRange = (a: StudioRange | null, b: StudioRange | null) => a?.from === b?.from && a?.to === b?.to;
 
+const isSameError = (a: StudioError | null, b: StudioError | null) => a?.kind === b?.kind && a?.file === b?.file && a?.message === b?.message;
+
 const isSameState = (a: StudioState, b: StudioState) =>
   a.compositionId === b.compositionId && a.playing === b.playing && a.loop === b.loop && a.muted === b.muted && isSameRange(a.range, b.range);
 
@@ -90,7 +92,7 @@ export class EmbedChannel {
     } else {
       this.errors.delete(kind);
     }
-    if (this.error?.kind === previous?.kind && this.error?.message === previous?.message) {
+    if (isSameError(this.error, previous)) {
       return;
     }
     if (this.studio) {

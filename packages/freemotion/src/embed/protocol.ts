@@ -65,6 +65,8 @@ export type StudioError = {
   /** `build` when the project does not compile, `load` when it fails to start and `render` when a composition fails to draw. */
   readonly kind: 'build' | 'load' | 'render';
   readonly compositionId?: string;
+  /** In `build`, the file that has the error, from the folder of the project. A module that a plugin makes up has none. */
+  readonly file?: string;
   readonly message: string;
   readonly stack?: string;
 };

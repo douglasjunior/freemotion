@@ -398,7 +398,7 @@ describe('a page that embeds the studio', () => {
       await page.evaluate(() => window.studio.set({ muted: true }));
       try {
         writeFileSync(file, `${source}\nconst = ;`);
-        await expect.poll(() => last('error')).toMatchObject({ kind: 'build' });
+        await expect.poll(() => last('error')).toMatchObject({ kind: 'build', file: `src/${name}` });
       } finally {
         writeFileSync(file, source);
       }

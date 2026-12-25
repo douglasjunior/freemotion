@@ -188,6 +188,14 @@ describe('EmbedChannel', () => {
       channel.setError('render', null);
       expect(received()).toEqual([render, build, render, null].map(data => ({ type: 'error', data })));
     });
+
+    it('tells when the same error moves to another file', () => {
+      open();
+      const inFile = (file: string) => ({ file, message: build.message });
+      channel.setError('build', inFile('src/a.json'));
+      channel.setError('build', inFile('src/b.json'));
+      expect(received().map(({ data }) => data)).toEqual([{ kind: 'build', ...inFile('src/a.json') }, { kind: 'build', ...inFile('src/b.json') }]);
+    });
   });
 
   describe('commands', () => {

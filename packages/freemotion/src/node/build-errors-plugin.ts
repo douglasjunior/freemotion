@@ -13,12 +13,13 @@ export function buildErrorsPlugin(entry: string): Plugin {
     configureServer({ environments: { client } }) {
       client.hot.on(CHECK_BUILD_EVENT, async (question: number, sender) => {
         const project = client.moduleGraph.getModuleById(normalizePath(entry));
-        const error = project ? await findCompileError(client, project) : null;
+        const found = project ? await findCompileError(client, project) : null;
         const answer: BuildAnswer = {
           question,
-          error: error && {
-            message: stripVTControlCharacters(error.message),
-            stack: stripVTControlCharacters(error.stack ?? ''),
+          error: found && {
+            file: found.file,
+            message: stripVTControlCharacters(found.error.message),
+            stack: stripVTControlCharacters(found.error.stack ?? ''),
           },
         };
         sender.send(BUILD_ERROR_EVENT, answer);
