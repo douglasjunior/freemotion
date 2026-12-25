@@ -148,6 +148,25 @@ describe('studio timeline', () => {
     }
   });
 
+  it('shows an edit made while the project loads', async () => {
+    const source = readFileSync(ENDING_FILE, 'utf8');
+    const connection = page.waitForEvent('websocket');
+    await page.route('**/timeline-ending.tsx*', async (route) => {
+      const response = await route.fetch();
+      const update = (await connection).waitForEvent('framereceived', ({ payload }) => payload.includes('"type":"update"'));
+      writeFileSync(ENDING_FILE, source.replace('name="Credits"', 'name="Thanks"'));
+      await update.catch(() => undefined); // It fails when the Studio loads again before that.
+      await route.fulfill({ response });
+    }, { times: 1 });
+    try {
+      await page.reload();
+      await bar('Thanks').waitFor();
+    } finally {
+      writeFileSync(ENDING_FILE, source);
+    }
+    await bar('Credits').waitFor();
+  });
+
   it('shows the last change of a file that changes twice in a row', async () => {
     const source = readFileSync(ENDING_FILE, 'utf8');
     try {
