@@ -51,7 +51,7 @@ export class TabPool<Tab> {
 
     if (slot === this.slots[0]) {
       if (level === 'critical' && this.openTabs.length === 1 && !this.opening) {
-        throw new Error('The render was stopped because the machine is almost out of memory, even with a single browser tab. Close other programs, or render at a smaller size with --scale.');
+        throw new Error('The render was stopped because the machine is almost out of memory, even with a single browser. Close other programs, or render at a smaller size with --scale.');
       }
       return true;
     }

@@ -3,12 +3,13 @@ import { copyFile, mkdir, mkdtemp, rename, rm, unlink, writeFile } from 'node:fs
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import type { Browser, CDPSession, Page } from 'playwright-core';
+import type { CDPSession, Page } from 'playwright-core';
 import { build, mergeConfig, preview, type InlineConfig } from 'vite';
 
 import { RENDER_API_GLOBAL, type AudioAsset, type CompositionMeta } from '../shared/render-api.js';
 
 import { AudioCollector, audioEncodeArgs, locateAudio, mixAudio, planAudio, probeAudioMedia, type AudioProbeInfo } from './audio/index.js';
+import { BrowserPool } from './browser-pool.js';
 import { launchBrowser } from './browser.js';
 import { bundleCachePlugin, createStagingDir, isBundleCacheValid, publishBundle, resolveBundleCacheDir } from './bundle-cache.js';
 import { startEncoder } from './encoder.js';
@@ -74,7 +75,7 @@ export type RenderOptions = {
   readonly loop?: boolean;
   /** Merged over each composition's `defaultProps`. */
   readonly props?: Record<string, unknown>;
-  /** The most browser tabs drawing frames at once. There are fewer while the machine is low on memory. */
+  /** The most browsers drawing frames at once. There are fewer while the machine is low on memory. */
   readonly concurrency: number;
   readonly crf?: number;
   /** Device pixel ratio: 2 renders twice the width and height. */
@@ -123,7 +124,7 @@ export type RenderResult = {
 };
 
 type Session = {
-  readonly browser: Browser;
+  readonly browsers: BrowserPool;
   readonly baseUrl: string;
   readonly options: RenderOptions;
   readonly ffmpeg: string;
@@ -149,6 +150,7 @@ async function moveFile(source: string, destination: string): Promise<void> {
 
 type Tab = {
   readonly page: Page;
+  readonly close: () => Promise<void>;
   /** Uncaught errors of the page (e.g. thrown in an effect or a timer); any of them fails the render. */
   readonly errors: Error[];
   readonly cdp: CDPSession;
@@ -167,8 +169,8 @@ async function openTab(
     readonly jpegQuality?: number;
   } = {},
 ): Promise<Tab> {
-  const { browser, baseUrl, options, videoServerUrl } = session;
-  const page = await browser.newPage({ deviceScaleFactor: options.scale });
+  const { browsers, baseUrl, options, videoServerUrl } = session;
+  const { page, close } = await browsers.openPage({ deviceScaleFactor: options.scale });
   const errors: Error[] = [];
   page.on('pageerror', error => errors.push(error));
   await page.goto(baseUrl);
@@ -189,7 +191,7 @@ async function openTab(
   if (alpha) {
     await cdp.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
   }
-  return { page, errors, cdp, meta, scale: options.scale, imageFormat, jpegQuality };
+  return { page, close, errors, cdp, meta, scale: options.scale, imageFormat, jpegQuality };
 }
 
 function throwPageError({ errors }: Tab): void {
@@ -241,7 +243,7 @@ async function renderStill(session: Session, job: RenderJob): Promise<RenderResu
   const png = await capture(tab, frame);
   session.reporter.event({ phase: 'render', id: job.id, done: 1, total: 1 });
   await writeFile(job.output, png);
-  await tab.page.close();
+  await tab.close();
   return { id: job.id, output: job.output, format: 'png', frames: 1, seconds: (Date.now() - startedAt) / 1000 };
 }
 
@@ -284,7 +286,7 @@ async function renderVideo(session: Session, job: RenderJob, format: VideoFormat
   const { frames, fps } = planFrames(meta, options);
   const [width, height] = [meta.width * options.scale, meta.height * options.scale];
   if (format !== 'gif' && (width % 2 !== 0 || height % 2 !== 0)) {
-    await first.page.close().catch(() => undefined);
+    await first.close().catch(() => undefined);
     throw new Error(`"${meta.id}" renders at ${width}×${height}; ${format.toUpperCase()} needs an even width and height.`);
   }
 
@@ -299,9 +301,9 @@ async function renderVideo(session: Session, job: RenderJob, format: VideoFormat
       throwPageError(tab);
       await collector.collect(tab.page);
       throwPageError(tab);
-      await tab.page.close().catch(() => undefined);
+      await tab.close().catch(() => undefined);
     },
-    onLowMemory: () => options.log.info('The machine is low on memory: rendering with fewer browser tabs.'),
+    onLowMemory: () => options.log.info('The machine is low on memory: rendering with fewer browsers.'),
   });
 
   const tempDir = await mkdtemp(join(tmpdir(), `freemotion-${job.id}-`));
@@ -345,7 +347,7 @@ async function renderVideo(session: Session, job: RenderJob, format: VideoFormat
 
     return { id: job.id, output: job.output, format, frames: frames.length, seconds: (Date.now() - startedAt) / 1000 };
   } finally {
-    await Promise.all(tabs.openTabs.map(tab => tab.page.close().catch(() => undefined)));
+    await Promise.all(tabs.openTabs.map(tab => tab.close().catch(() => undefined)));
     await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
@@ -482,7 +484,7 @@ async function renderSvg(session: Session, job: RenderJob): Promise<RenderResult
   }
   warnings.forEach(warning => options.log.info(`  ${job.id}: ${warning}`));
   await writeFile(job.output, svg);
-  await page.close();
+  await tab.close();
   return { id: job.id, output: job.output, format: 'svg', frames: frames.length, seconds: (Date.now() - startedAt) / 1000 };
 }
 
@@ -595,7 +597,7 @@ export async function render(options: RenderOptions): Promise<RenderResult[]> {
     plugins: publicDir ? [servePublicDirPlugin(publicDir)] : [],
   });
   const { port } = server.httpServer.address() as AddressInfo;
-  let browser: Browser | null = null;
+  let browsers: BrowserPool | null = null;
   let videoServer: VideoFrameServer | null = null;
 
   try {
@@ -605,14 +607,15 @@ export async function render(options: RenderOptions): Promise<RenderResult[]> {
     const memory = new MemoryMonitor();
     videoServer = await startVideoFrameServer({ ffmpeg, publicDir: resolvedPublicDir, cacheBytes, memory });
 
-    browser = await launchBrowser({
+    const launch = () => launchBrowser({
       executablePath: options.browserExecutable,
       gl: options.gl,
       download: options.download,
       log: log.info,
     });
+    browsers = new BrowserPool(await launch(), launch);
     const session: Session = {
-      browser,
+      browsers,
       baseUrl: `http://127.0.0.1:${port}/`,
       options,
       ffmpeg,
@@ -621,11 +624,11 @@ export async function render(options: RenderOptions): Promise<RenderResult[]> {
       publicDir: resolvedPublicDir,
       memory,
     };
-    const probe = await browser.newPage();
+    const { page: probe, close: closeProbe } = await browsers.openPage();
     await probe.goto(session.baseUrl);
     await probe.waitForFunction(name => name in window, RENDER_API_GLOBAL, { timeout: 60_000 });
     const available = await probe.evaluate(name => window[name as typeof RENDER_API_GLOBAL]!.compositions.map(item => item.id), RENDER_API_GLOBAL);
-    await probe.close();
+    await closeProbe();
 
     const jobs = planJobs(options, available);
     if (options.overwrite === false) {
@@ -653,7 +656,7 @@ export async function render(options: RenderOptions): Promise<RenderResult[]> {
     }
     return results;
   } finally {
-    await browser?.close();
+    await browsers?.close();
     await server.close();
     await videoServer?.close();
     if (!useCache) {
