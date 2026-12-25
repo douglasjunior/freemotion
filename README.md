@@ -146,6 +146,7 @@ npx freemotion studio [options]
 | `--entry <file>` | File that exports the compositions (default: `src/compositions.tsx`) |
 | `--config <file>` | Vite config to merge (default: `vite.config.*` in the project) |
 | `--no-config` | Ignore the project's Vite config |
+| `--embed-origin <origin>` | Page that can [show the studio in an iframe and control it](#controlling-the-studio-from-the-page). Repeat it for more than one. |
 
 Named `<Sequence name="Scene">` and `<Series.Sequence name="Scene">` components appear as clickable tracks in the Studio timeline. The whole composition is there from the start, nested sequences included. Give them a `track` (`scene`, `clip`, `text` or `sound`) to show each kind on its own track:
 
@@ -174,13 +175,81 @@ The URL keeps the composition and the frame (`?composition=Intro&frame=42`), so 
 
 The studio can be embedded in an `<iframe>` (e.g. preview and review panels on another port):
 - Framing is allowed without `X-Frame-Options` or `frame-ancestors` restrictions.
-- Keyboard shortcuts continue to work inside the iframe once focused (the studio focuses its window on mount, on hover, and on clicking inside the player area).
+- Keyboard shortcuts continue to work inside the iframe once focused (the studio focuses its window on mount, on hover, and on clicking inside the player area). With `--embed-origin` it only does it on a click, so that a text field of the page keeps the keyboard.
 - Embedding the studio in an `<iframe>` on a different origin requires `allow="autoplay"` on the `<iframe>` element for preview audio playback.
 - On startup, the CLI prints stable ready lines to stdout:
   ```text
   freemotion studio running at http://localhost:3000/
   Studio ready at http://localhost:3000/
   ```
+
+### Controlling the studio from the page
+
+Start the studio with the origin of the page, and connect to it with `freemotion/embed`:
+
+```bash
+npx freemotion studio --embed-origin http://localhost:4000
+```
+
+```html
+<iframe id="studio" src="http://localhost:3000/" allow="autoplay"></iframe>
+```
+
+```ts
+import { connectStudio } from 'freemotion/embed';
+
+const studio = connectStudio(document.querySelector<HTMLIFrameElement>('#studio')!, {
+  origin: 'http://localhost:3000',
+  onReady: ({ compositions }) => listCompositions(compositions),
+  onFrame: ({ compositionId, frame }) => showPosition(compositionId, frame),
+  onSelect: ({ sequence }) => showDetails(sequence),
+  onError: error => showProblem(error), // null when there is none
+});
+
+playButton.onclick = () => studio.play({ from: 120, to: 240 });
+```
+
+Commands work from `onReady` on, and give a promise.
+
+`freemotion/embed` has no dependencies and works without a bundler: serve the file that `import.meta.resolve('freemotion/embed')` gives and load it with `<script type="module">`. Every time is in frames, and a fraction goes to the closest one; divide by the `fps` of the state to get seconds. Connect once to each iframe: it follows the studio when it reloads.
+
+When the studio connects, it calls `onReady` and then `onState`, `onTimeline` and `onError` with what there is at that moment. After that:
+
+| Handler | When it is called |
+|---|---|
+| `onReady(snapshot)` | The studio reloaded, as when the list of compositions changes. The snapshot has the compositions, the state, the timeline and the error, if there is one. |
+| `onState(state)` | The composition, `playing`, `loop`, `muted` or `range` changed. The person selects a `range` by dragging over the timeline with <kbd>Shift</kbd>, and clears it with <kbd>Esc</kbd>. |
+| `onFrame({ compositionId, frame, playing })` | The frame changed: up to 10 times per second during playback, and always for the frame where it stops. |
+| `onTimeline({ compositionId, sequences })` | The studio found the named sequences, or they changed. Each has a `name`, a `track`, and goes from `from` to the frame before `to`. |
+| `onSelect({ compositionId, sequence })` | Someone clicked a sequence of the timeline. |
+| `onError(error)` | The project does not compile (`kind: 'build'`), compiles but fails to start (`'load'`) or has a composition that fails to draw (`'render'`). `null` when it works again. |
+
+| Command | What it does |
+|---|---|
+| `seek(frame, compositionId?)` | Pauses and goes to the closest frame that exists. |
+| `selectComposition(compositionId, frame?)` | Pauses and shows a composition. |
+| `play({ from?, to? }?)` | Plays, or only until the frame before `to`. From the last frame it starts over, unless there is a `from`. Gives `{ audioBlocked }`: browsers may not allow sound before the person uses the studio, and then it plays without it. |
+| `pause()` | Pauses. |
+| `set({ loop?, muted?, range? })` | Changes the options. `range: { from, to }` highlights a part of the timeline, and `null` clears it. |
+| `pick('point' \| 'area')` | Pauses, gives the keyboard to the studio and waits for the person to click or drag over the picture. Gives `{ compositionId, frame, x, y }`, and `width` and `height` for an area, from 0 to 1 of the picture. |
+| `cancelPick()` | Stops waiting. <kbd>Esc</kbd> does it too, and the `pick` fails with `cancelled`. |
+| `getState()`, `getTimeline()` | Give what `onState` and `onTimeline` receive. |
+| `focus()` | Gives the keyboard to the studio. |
+| `close()` | Stops listening to the studio. |
+
+A command that can't be done fails with a `StudioCommandError`, whose `reason` is `unknown-composition`, `invalid`, `cancelled`, `unavailable` (the project has no compositions or does not load), `unsupported` or `disconnected`.
+
+<details>
+<summary><b>The messages behind it</b></summary>
+
+`freemotion/embed` wraps `postMessage`, and its types describe every message (`StudioMessage` and `PageMessage`):
+
+- The page sends `{ target: 'freemotion-studio', version: 1, type, data?, requestId? }`. The first one is `hello`, again every time the iframe loads. The others are the commands: `seek`, `select-composition`, `play`, `pause`, `set`, `pick`, `cancel-pick`, `get-state`, `get-timeline` and `focus`.
+- The studio sends `{ source: 'freemotion-studio', version: 1, type, data }`: `ready`, `state`, `frame`, `timeline`, `select`, `error`, and a `result` for each command with a `requestId`.
+
+The studio only listens to the page around it, if its origin is one of `--embed-origin`, and says nothing before its `hello`. Without `--embed-origin` it neither listens nor sends anything.
+
+</details>
 
 ## 📦 Rendering
 

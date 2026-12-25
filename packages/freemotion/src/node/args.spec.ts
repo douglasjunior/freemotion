@@ -29,18 +29,30 @@ describe('parseCommand', () => {
   it('parses studio', () => {
     expect(parse('studio', '--port', '4000', '--open', '--no-config')).toEqual({
       name: 'studio',
-      options: { root: '/project', entry: undefined, configFile: false, port: 4000, host: undefined, open: true },
+      options: { root: '/project', entry: undefined, configFile: false, port: 4000, host: undefined, open: true, embedOrigins: undefined },
     });
     expect(parse('studio')).toEqual({
       name: 'studio',
-      options: { root: '/project', entry: undefined, configFile: undefined, port: undefined, host: undefined, open: undefined },
+      options: { root: '/project', entry: undefined, configFile: undefined, port: undefined, host: undefined, open: undefined, embedOrigins: undefined },
     });
     expect(parse('studio', '--no-open')).toEqual({
       name: 'studio',
-      options: { root: '/project', entry: undefined, configFile: undefined, port: undefined, host: undefined, open: false },
+      options: { root: '/project', entry: undefined, configFile: undefined, port: undefined, host: undefined, open: false, embedOrigins: undefined },
     });
     expect(() => parse('studio', '--port', 'abc')).toThrow(/--port/);
   });
+
+  it('parses the pages that can embed the studio', () => {
+    expect(parse('studio', '--embed-origin', 'http://localhost:4000', '--embed-origin', 'https://panel.example'))
+      .toMatchObject({ options: { embedOrigins: ['http://localhost:4000', 'https://panel.example'] } });
+  });
+
+  it.each(['*', 'localhost:4000', 'http://localhost:4000/', 'http://localhost:4000/panel', 'http://*.example.com', 'file:///panel.html'])(
+    'refuses %s, which is not an origin',
+    (value) => {
+      expect(() => parse('studio', '--embed-origin', value)).toThrow(/must be an origin, such as/);
+    },
+  );
 
   it('parses render with defaults', () => {
     const command = parse('render', 'Intro');

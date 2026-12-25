@@ -30,30 +30,30 @@ describe('freemotion studio', () => {
     await page.goto(studio.url);
     const select = page.getByLabel('Composition');
     await select.waitFor();
-    expect(await select.locator('option').allTextContents()).toEqual(['Colors', 'Timeline', 'Props', 'Held', 'ShotMix', 'Asset']);
-    expect(await select.locator('optgroup').getAttribute('label')).toBe('Assets');
+    await expect.poll(() => select.locator('option').allTextContents()).toEqual(['Colors', 'Timeline', 'Props', 'Held', 'ShotMix', 'Asset']);
+    await expect.poll(() => select.locator('optgroup').getAttribute('label')).toBe('Assets');
   });
 
   it('draws the frame from the URL', async () => {
     await page.goto(`${studio.url}?composition=Colors&frame=7`);
     await page.locator('[data-freemotion-stage]').waitFor();
-    expect(await stageBackground(page)).toBe('rgb(0, 0, 255)');
-    expect(await page.getByText('frame 7 / 9').count()).toBe(1);
+    await expect.poll(() => stageBackground(page)).toBe('rgb(0, 0, 255)');
+    await page.getByText('frame 7 / 9').waitFor();
   });
 
   it('steps through frames with the keyboard and keeps them in the URL', async () => {
     await page.goto(`${studio.url}?composition=Colors&frame=4`);
     await page.locator('[data-freemotion-stage]').waitFor();
-    expect(await stageBackground(page)).toBe('rgb(255, 0, 0)');
+    await expect.poll(() => stageBackground(page)).toBe('rgb(255, 0, 0)');
     await page.keyboard.press('ArrowRight');
     await page.waitForURL(/frame=5/);
-    expect(await stageBackground(page)).toBe('rgb(0, 0, 255)');
+    await expect.poll(() => stageBackground(page)).toBe('rgb(0, 0, 255)');
   });
 
   it('switches compositions', async () => {
     await page.getByLabel('Composition').selectOption('Props');
     await page.waitForURL(/composition=Props/);
-    expect(await stageBackground(page)).toBe('rgb(255, 0, 0)');
+    await expect.poll(() => stageBackground(page)).toBe('rgb(255, 0, 0)');
   });
 
   it('toggles mute with button and m shortcut', async () => {
@@ -86,8 +86,8 @@ describe('freemotion studio', () => {
   it('opens at deep link query parameters ?composition=Colors&frame=5', async () => {
     await page.goto(`${studio.url}?composition=Colors&frame=5`);
     await page.locator('[data-freemotion-stage]').waitFor();
-    expect(await page.getByText('frame 5 / 9').count()).toBe(1);
-    expect(await stageBackground(page)).toBe('rgb(0, 0, 255)');
+    await page.getByText('frame 5 / 9').waitFor();
+    await expect.poll(() => stageBackground(page)).toBe('rgb(0, 0, 255)');
   });
 
   it('embeds studio in an iframe from another origin/port and supports shortcuts on hover', async () => {
@@ -111,13 +111,12 @@ describe('freemotion studio', () => {
       await stage.waitFor();
 
       // Check that frame 4 loaded in iframe
-      expect(await frame.getByText('frame 4 / 9').count()).toBe(1);
+      await frame.getByText('frame 4 / 9').waitFor();
 
       // Hover over the iframe stage (without clicking) to trigger pointerenter capture focus
       await stage.hover();
       await parentPage.keyboard.press('ArrowRight');
       await frame.getByText('frame 5 / 9').waitFor();
-      expect(await frame.getByText('frame 5 / 9').count()).toBe(1);
       await parentPage.close();
     } finally {
       parentServer.close();

@@ -29,19 +29,24 @@ packages/freemotion/
 │   │   └── scroll.tsx        # useScrollFrame, <ScrollPlayer>, scrollProgress
 │   ├── studio/               # Browser apps served/bundled by the CLI
 │   │   ├── main.tsx, studio.tsx  # `freemotion studio`
-│   │   ├── timeline.tsx, timeline-layout.ts, keys.ts, theme.ts
+│   │   ├── studio-view.ts    # What the Studio shows and every change to it (pure reducer)
+│   │   ├── use-studio-view.ts # Keeps it in React and in the URL, and moves it forward while it plays
+│   │   ├── timeline.tsx, timeline-layout.ts, timeline-drag.ts, keys.ts, theme.ts, hot.ts
 │   │   ├── timeline-discovery.tsx # Finds every named sequence of a composition for the timeline
 │   │   ├── timeline-watch.ts # Keeps the timeline up to date with edits, loaded data and playback
 │   │   ├── render-page.tsx   # Page the renderer drives in headless Chromium
 │   │   ├── svg-recorder.ts   # Animated SVG: samples the stage's DOM after each frame, embeds styles and resources
-│   │   └── svg-export.ts     # Animated SVG: turns the samples into a <foreignObject> + CSS @keyframes document (pure)
+│   │   ├── svg-export.ts     # Animated SVG: turns the samples into a <foreignObject> + CSS @keyframes document (pure)
+│   │   └── embed/            # The Studio's side of the messages with a page that shows it in an iframe
+│   ├── embed/                # `freemotion/embed`: the page's side, one file without imports, and the types of the messages
 │   ├── shared/               # Used by the browser and by Node
 │   │   ├── render-api.ts     # Contract between render-page (browser) and render.ts (Node)
-│   │   └── audio-merge.ts, remote-url.ts
+│   │   └── audio-merge.ts, remote-url.ts, embed-options.ts, studio-events.ts
 │   └── node/                 # The CLI (Node only)
 │       ├── cli.ts            # bin entry
 │       ├── args.ts           # Argument parsing and help texts
 │       ├── vite-config.ts    # Vite plugin: virtual entry, runtime alias, studio HTML, render HTML
+│       ├── build-errors-plugin.ts # Tells an embedded Studio which files compile again
 │       ├── render.ts         # Build → preview server → Chromium tabs → ffmpeg
 │       ├── video/            # Frame server, decoding and LRU cache
 │       ├── audio/            # Audio collection, planning and mixing
@@ -71,7 +76,9 @@ packages/three/               # @free-motion/three (ThreeCanvas)
 - **Render resources.** The machine must never run out of memory, whatever the composition: `MemoryMonitor` rates what is left, `TabPool` opens and closes tabs by it, `FrameService` limits the video decoders, and every ffmpeg runs with a bounded number of threads. Anything that grows with the length of a video or the number of assets needs a limit. The renderer recycles tabs after a configurable number of frames. Bundle builds are cached and project public assets are served without copying. `--gl` selects Chromium's WebGL backend; `swangle` supports headless software rendering.
 - **Three.** `useContextBridge` passes frame and playback contexts into the R3F reconciler. Environment and render holds are module state and cross reconcilers only when the runtime is shared. `ThreeCanvas` advances R3F from the composition frame and holds rendering during loading and drawing.
 - **Animated SVG** (`--format svg`): one tab, frames in order; after each `setFrame()` the page records the stage's DOM (`svg-recorder.ts`) and at the end builds the file (`svg-export.ts`): the markup inside a `<foreignObject>`, and every value that changed between frames as `@keyframes` stepping at the frame rate. Elements are written once per contiguous run of frames they are rendered in, and what is inside them starts with a negative `animation-delay`, because Chromium only starts animations once every ancestor is displayed. No ffmpeg.
+- **Studio state.** `updateView` (`studio/studio-view.ts`) has the rules for the frame, playback, loop, mute and the selected range. The keyboard, the buttons, the timeline and the page around the Studio only send it actions.
 - **Studio timeline.** `discoverTimeline` draws the composition once, off screen and with every `<Sequence>` open, in a tree that React never finishes: no effect runs, so media and WebGL stay closed. Sequences report themselves through `TimelineContext`; the mounted ones also do it through `timeline-registry.ts`, which covers those that depend on the frame.
+- **Embedding.** With `--embed-origin`, `EmbedChannel` (`studio/embed/channel.ts`) exchanges `postMessage`s with the page around the Studio: it keeps the last state, timeline and error, answers `hello` with all of them, and runs the commands with the handlers of `useEmbed`. That hook has all that the Studio needs to know about embedding, and reports its state from effects, so that messages never add a render. `src/embed/protocol.ts` has the types of both sides. Any new message goes there, in the README tables and in the client.
 - **Errors must fail the render.** Render errors are caught through `onUncaughtError` in the render page; any `pageerror` in a tab also aborts.
 
 ## Conventions
@@ -83,7 +90,7 @@ packages/three/               # @free-motion/three (ThreeCanvas)
 - `spring()` and `measureSpring()` return the same values as Remotion's.
 - Public API changes go together with the README (API table, examples) and tests.
 - Unit tests live next to the code as `*.spec.ts(x)` and run in Node; React output is checked with `renderToStaticMarkup`. Specs that run ffmpeg directly use `hasFfmpeg` from `test/ffmpeg.ts`. Anything that needs Chromium or the CLI belongs in `test/<area>/*.e2e-spec.ts`, which runs against `dist/`. That suite runs on Linux, macOS and Windows, so it can't depend on Unix commands or paths.
-- Tests never wait for a fixed time (`sleep`, `waitForTimeout`, forced delays): wait for the condition with `waitFor`, `act`, `find*` or Playwright's locators.
+- Tests never wait for a fixed time (`sleep`, `waitForTimeout`, forced delays): wait for the condition with `waitFor`, `act`, `find*` or Playwright's locators. What a page shows is read with `expect.poll`, never once, because it can change a moment later.
 - Pull requests run only the tests they affect; pushes to `main` run all of them. `.github/scripts/select-tests.js` maps paths to e2e areas, and a path it does not list runs everything.
 - Error messages are written for the user of the CLI: say what is wrong and what to do.
 

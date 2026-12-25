@@ -1,8 +1,7 @@
-export type KeyAction =
-  | { readonly type: 'toggle-play' }
-  | { readonly type: 'seek'; readonly frame: number }
-  | { readonly type: 'toggle-loop' }
-  | { readonly type: 'toggle-mute' };
+import type { StudioViewAction } from './studio-view.js';
+
+
+export type KeyAction = Extract<StudioViewAction, { type: 'toggle-play' | 'seek' | 'toggle-loop' | 'toggle-mute' | 'cancel' }>;
 
 export type KeyContext = {
   readonly fps: number;
@@ -29,10 +28,16 @@ function isEditableTarget(target?: EventTarget | null): boolean {
 
 /**
  * Pure function mapping keyboard events to Studio playback and navigation actions.
- * Ignores events with Ctrl/Meta modifiers or targeting input fields.
+ * Ignores events with Ctrl/Meta modifiers or, except for Esc, targeting input fields.
  */
 export function keyAction(event: KeyboardEventLike, { fps, frame, last }: KeyContext): KeyAction | null {
-  if (event.ctrlKey || event.metaKey || isEditableTarget(event.target)) {
+  if (event.ctrlKey || event.metaKey) {
+    return null;
+  }
+  if (event.key === 'Escape') {
+    return { type: 'cancel' };
+  }
+  if (isEditableTarget(event.target)) {
     return null;
   }
 

@@ -26,6 +26,23 @@ describe('freemotionPlugin', () => {
   });
 });
 
+describe('file watching', () => {
+  const watchOf = (watch?: object | null) => {
+    const config = freemotionPlugin('/x').config as (config: object) => { server: { watch: unknown } };
+    return config({ root: '/project', server: { watch } }).server.watch;
+  };
+
+  it('waits for files to be complete, with the options of the project', () => {
+    expect(watchOf()).toEqual({ awaitWriteFinish: { stabilityThreshold: 50, pollInterval: 10 } });
+    expect(watchOf({ usePolling: true })).toMatchObject({ usePolling: true, awaitWriteFinish: { stabilityThreshold: 50 } });
+    expect(watchOf({ awaitWriteFinish: false })).toEqual({ awaitWriteFinish: false });
+  });
+
+  it('stays off in a project that turns it off', () => {
+    expect(watchOf(null)).toBeNull();
+  });
+});
+
 describe('threeOptimizeDeps', () => {
   it('pre-bundles three and React Three Fiber only when @free-motion/three is installed', () => {
     const missing = () => {
@@ -34,6 +51,15 @@ describe('threeOptimizeDeps', () => {
     expect(threeOptimizeDeps('/project', missing)).toEqual([]);
     expect(threeOptimizeDeps('/project', name => `/project/node_modules/${name}/index.js`))
       .toEqual(['@free-motion/three > three', '@free-motion/three > @react-three/fiber']);
+  });
+});
+
+describe('embedding', () => {
+  it('follows the build errors only when a page can hear about them', async () => {
+    const pluginsWith = async (embedOrigins?: string[]) =>
+      names((await createViteConfig({ root: '/project', entry: '/x', command: 'serve', configFile: false, embedOrigins })).plugins);
+    expect(await pluginsWith()).not.toContain('freemotion:build-errors');
+    expect(await pluginsWith(['http://localhost:4000'])).toContain('freemotion:build-errors');
   });
 });
 

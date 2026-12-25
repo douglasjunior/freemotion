@@ -11,10 +11,20 @@ import {
   type PluginOption,
 } from 'vite';
 
-import { PACKAGE_ROOT, RUNTIME_ENTRY, STUDIO_ENTRY } from './paths.js';
+import { EMBED_OPTIONS_ID, type EmbedOptions } from '../shared/embed-options.js';
+import { PROJECT_CHANGE_EVENT } from '../shared/studio-events.js';
+
+import { buildErrorsPlugin } from './build-errors-plugin.js';
+import { packageVersion, PACKAGE_ROOT, RUNTIME_ENTRY, STUDIO_ENTRY } from './paths.js';
 
 
 export const ENTRY_MODULE = 'virtual:freemotion/entry';
+
+/**
+ * Tells about a changed file once it stops changing. Otherwise the watcher ignores a change that comes
+ * less than 50 ms after another, as when a formatter runs on save, and the studio keeps the old one.
+ */
+const WAIT_FOR_COMPLETE_FILES = { stabilityThreshold: 50, pollInterval: 10 };
 
 const fsUrl = (path: string) => `/@fs/${normalizePath(path).replace(/^\//, '')}`;
 
@@ -33,6 +43,12 @@ const page = (title: string, head: string, body: string) => `<!doctype html>
   </body>
 </html>
 `;
+
+/** Without any origin there is nothing in the page, and the studio neither listens nor speaks. */
+function embedOptions(origins: readonly string[]): string {
+  const options: EmbedOptions = { version: packageVersion(), origins };
+  return origins.length > 0 ? `<script type="application/json" id="${EMBED_OPTIONS_ID}">${JSON.stringify(options)}</script>` : '';
+}
 
 const resolveFrom = (root: string) => (name: string) => createRequire(join(root, 'package.json')).resolve(name);
 
@@ -54,9 +70,10 @@ export function threeOptimizeDeps(root: string, resolve: (name: string) => strin
 /**
  * Wires a project into freemotion: `virtual:freemotion/entry` points at the project's entry file,
  * `freemotion` resolves to the same runtime the studio uses (one React context, one render-hold
- * registry), and the dev server answers `/` with the studio.
+ * registry), and the dev server answers `/` with the studio, which talks to the pages of `embedOrigins`
+ * that show it in an iframe.
  */
-export function freemotionPlugin(entry: string): Plugin {
+export function freemotionPlugin(entry: string, embedOrigins: readonly string[] = []): Plugin {
   return {
     name: 'freemotion',
     enforce: 'pre',
@@ -74,11 +91,17 @@ export function freemotionPlugin(entry: string): Plugin {
         },
         server: {
           fs: { allow: [searchForWorkspaceRoot(root), PACKAGE_ROOT] },
+          watch: config.server?.watch === null ? null : { awaitWriteFinish: WAIT_FOR_COMPLETE_FILES, ...config.server?.watch },
         },
       };
     },
     resolveId(id) {
       return id === ENTRY_MODULE ? entry : undefined;
+    },
+    hotUpdate() {
+      if (this.environment.name === 'client') {
+        this.environment.hot.send({ type: 'custom', event: PROJECT_CHANGE_EVENT });
+      }
     },
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
@@ -88,7 +111,7 @@ export function freemotionPlugin(entry: string): Plugin {
           return;
         }
         try {
-          const html = page('freemotion studio', '', `<script type="module" src="${fsUrl(STUDIO_ENTRY)}"></script>`);
+          const html = page('freemotion studio', embedOptions(embedOrigins), `<script type="module" src="${fsUrl(STUDIO_ENTRY)}"></script>`);
           res.setHeader('Content-Type', 'text/html');
           res.end(await server.transformIndexHtml(req.url!, html));
         } catch (error) {
@@ -138,6 +161,8 @@ export type ViteConfigOptions = {
   readonly command: 'serve' | 'build';
   /** A Vite config file to merge, `false` to ignore it. Default: the project's `vite.config.*`, if any. */
   readonly configFile?: string | false;
+  /** Origins of the pages that can control the studio from around an iframe. */
+  readonly embedOrigins?: readonly string[];
 };
 
 export type FreemotionViteConfig = InlineConfig & {
@@ -148,7 +173,7 @@ export type FreemotionViteConfig = InlineConfig & {
  * The Vite config for a project: its own `vite.config.*` (for aliases, CSS tooling, extra plugins),
  * plus React and the freemotion plugin. React is only added when the project didn't add it.
  */
-export async function createViteConfig({ root, entry, command, configFile }: ViteConfigOptions): Promise<FreemotionViteConfig> {
+export async function createViteConfig({ root, entry, command, configFile, embedOrigins = [] }: ViteConfigOptions): Promise<FreemotionViteConfig> {
   const loaded = configFile === false
     ? null
     : await loadConfigFromFile({ command, mode: command === 'build' ? 'production' : 'development' }, configFile, root, 'silent');
@@ -159,7 +184,11 @@ export async function createViteConfig({ root, entry, command, configFile }: Vit
     root,
     configFile: false,
     clearScreen: false,
-    plugins: [...(hasReact ? [] : [react()]), freemotionPlugin(entry)],
+    plugins: [
+      ...(hasReact ? [] : [react()]),
+      freemotionPlugin(entry, embedOrigins),
+      ...(embedOrigins.length > 0 ? [buildErrorsPlugin()] : []),
+    ],
     configDependencies,
   } satisfies FreemotionViteConfig);
 }

@@ -62,7 +62,10 @@ Options
   --no-open            Do not open the browser
   --entry <file>       File that exports the compositions (default: src/compositions.tsx)
   --config <file>      Vite config to merge (default: vite.config.* in the project)
-  --no-config          Ignore the project's Vite config`,
+  --no-config          Ignore the project's Vite config
+  --embed-origin <origin>
+                       Page that can show the studio in an iframe and control it, such as
+                       http://localhost:4000 (repeat it for more than one)`,
 
   render: `Usage
   freemotion render <id...> [options]
@@ -124,6 +127,15 @@ export type Command =
   | { readonly name: 'studio'; readonly options: Omit<StudioOptions, 'log'> }
   | { readonly name: 'render'; readonly quiet: boolean; readonly options: Omit<RenderOptions, 'log'> }
   | { readonly name: 'browser'; readonly subcommand: 'ensure'; readonly options: { readonly executablePath?: string } };
+
+/** Checks that a value is exactly an origin, because a path or a wildcard would never match. */
+function embedOrigin(value: string): string {
+  const isOrigin = /^https?:/.test(value) && URL.canParse(value) && new URL(value).origin === value;
+  if (!isOrigin || value.includes('*')) {
+    throw new Error(`--embed-origin must be an origin, such as http://localhost:4000 (got "${value}").`);
+  }
+  return value;
+}
 
 function integer(value: string | undefined, flag: string, min: number): number | undefined {
   if (value === undefined) {
@@ -218,6 +230,7 @@ export function parseCommand(argv: readonly string[], { cwd, env }: { readonly c
           entry: { type: 'string' },
           config: { type: 'string' },
           'no-config': { type: 'boolean' },
+          'embed-origin': { type: 'string', multiple: true },
         },
       });
       if (values.help) {
@@ -232,6 +245,7 @@ export function parseCommand(argv: readonly string[], { cwd, env }: { readonly c
           port: integer(values.port, '--port', 0),
           host: values.host,
           open: values.open,
+          embedOrigins: values['embed-origin']?.map(embedOrigin),
         },
       };
     }
