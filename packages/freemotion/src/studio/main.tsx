@@ -13,8 +13,15 @@ import { ErrorPanel, Studio } from './studio.js';
 setEnvironment({ isStudio: true, isPlayer: false });
 
 const hot = (import.meta as HotImportMeta).hot;
+let isLoadingAgain = false;
+const loadAgain = () => {
+  isLoadingAgain = true;
+  location.reload();
+};
 // Loading the project again shows the error.
-hot?.on(FAILED_START_EVENT, () => location.reload());
+hot?.on(FAILED_START_EVENT, loadAgain);
+// Until the project loads, Vite ignores the changes in its files.
+hot?.on(PROJECT_CHANGE_EVENT, loadAgain);
 
 const embed = startEmbed();
 const root = createRoot(document.getElementById('root')!);
@@ -22,15 +29,17 @@ const root = createRoot(document.getElementById('root')!);
 try {
   // Imported here, and not at the top, so that a project that doesn't load leaves the rest working.
   const { default: compositions } = await import('virtual:freemotion/entry');
+  hot?.off(PROJECT_CHANGE_EVENT, loadAgain);
   root.render(<Studio compositions={validateCompositions(compositions)} embed={embed} />);
 } catch (reason) {
-  const error = reason instanceof Error ? reason : new Error(String(reason));
-  // The next change may fix it.
-  hot?.on(PROJECT_CHANGE_EVENT, () => location.reload());
-  embed?.setError('load', { message: error.message, stack: error.stack });
-  root.render(
-    <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', background: '#09090d' }}>
-      <ErrorPanel error={error} />
-    </div>,
-  );
+  // Loading again cancels the import, which is not an error of the project.
+  if (!isLoadingAgain) {
+    const error = reason instanceof Error ? reason : new Error(String(reason));
+    embed?.setError('load', { message: error.message, stack: error.stack });
+    root.render(
+      <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', background: '#09090d' }}>
+        <ErrorPanel error={error} />
+      </div>,
+    );
+  }
 }

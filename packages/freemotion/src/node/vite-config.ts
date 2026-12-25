@@ -99,10 +99,13 @@ export function freemotionPlugin(entry: string, embedOrigins: readonly string[] 
     resolveId(id) {
       return id === ENTRY_MODULE ? entry : undefined;
     },
-    hotUpdate() {
-      if (this.environment.name === 'client') {
-        this.environment.hot.send({ type: 'custom', event: PROJECT_CHANGE_EVENT });
-      }
+    hotUpdate: {
+      order: 'post', // Vite's own plugins say which modules a new file changes.
+      handler({ modules }) {
+        if (this.environment.name === 'client' && modules.length > 0) {
+          this.environment.hot.send({ type: 'custom', event: PROJECT_CHANGE_EVENT });
+        }
+      },
     },
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {

@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Plugin, PluginOption } from 'vite';
 
+import { PROJECT_CHANGE_EVENT } from '../shared/studio-events.js';
+
 import { RUNTIME_ENTRY } from './paths.js';
 import { createViteConfig, ENTRY_MODULE, freemotionPlugin, renderHtmlPlugin, threeOptimizeDeps } from './vite-config.js';
 
@@ -12,6 +14,16 @@ const names = (plugins: PluginOption[] | undefined): string[] =>
 
 describe('freemotionPlugin', () => {
   const plugin = freemotionPlugin('/project/src/compositions.tsx');
+
+  it('tells the Studio about the changes in what the project uses, and not about other files, such as the images of a render', () => {
+    const { handler } = plugin.hotUpdate as { handler: (options: { modules: object[] }) => void };
+    const send = vi.fn();
+    const change = (modules: object[]) => handler.call({ environment: { name: 'client', hot: { send } } }, { modules });
+    change([]);
+    expect(send).not.toHaveBeenCalled();
+    change([{}]);
+    expect(send).toHaveBeenCalledWith({ type: 'custom', event: PROJECT_CHANGE_EVENT });
+  });
 
   it('points the virtual entry at the project file', () => {
     const resolveId = plugin.resolveId as (id: string) => string | undefined;
