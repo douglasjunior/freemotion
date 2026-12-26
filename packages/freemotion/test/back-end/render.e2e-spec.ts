@@ -12,6 +12,8 @@ const FONT_DEST = join(FIXTURE, 'public/inter.woff2');
 const RED = [255, 0, 0];
 const BLUE = [0, 0, 255];
 const GREEN = [0, 255, 0];
+/** Printed by macOS itself, not by ffmpeg, when a virtual machine such as the ones of CI uses VideoToolbox. */
+const VIRTUAL_MAC_MESSAGE = 'IOServiceMatchingfailed for: AppleM2ScalerParavirtDriver\n';
 /** The `colr` atom with BT.709 primaries (1), sRGB transfer function (13) and BT.709 matrix (1), each in two bytes. */
 const SRGB_ATOM: Record<string, string> = {
   '.mp4': 'colrnclx\0\x01\0\x0d\0\x01',
@@ -69,7 +71,7 @@ describe('freemotion render', () => {
       );
       expect(code, stderr).toBe(0);
       expect(stdout).toMatch(/Encoding with \w+ \((?:software|hardware accelerated)\)\./);
-      expect(stderr).toBe('');
+      expect(stderr.replaceAll(VIRTUAL_MAC_MESSAGE, '')).toBe('');
       expect(probe(file)).toMatchObject({ ...stream, nb_read_frames: '10' });
       expect(transferOfFirstFrame(file)).toBe('iec61966-2-1');
       expect(readFileSync(file).includes(SRGB_ATOM[extname(file)]!)).toBe(true);
