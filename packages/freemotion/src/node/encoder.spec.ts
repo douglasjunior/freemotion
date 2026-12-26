@@ -8,6 +8,8 @@ import { startEncoder } from './encoder.js';
 
 /** Stands in for ffmpeg with a Node script. */
 const startScript = (script: string, ...args: string[]) => startEncoder(process.execPath, ['-e', script, ...args]);
+/** The same, for an encoder that has an error to leave out of what it reports. */
+const startReportingScript = (script: string) => startEncoder(process.execPath, ['-e', script], /^harmless$/);
 const IMAGE = Buffer.alloc(1024 * 1024, 7);
 
 /** Replaces stderr with one that takes one line at a time, and returns the lines it has written. */
@@ -56,16 +58,16 @@ describe('startEncoder', () => {
     await expect(encoder.write(IMAGE)).rejects.toThrow('ffmpeg exited with code 3 while encoding.');
   });
 
-  it('passes on what ffmpeg reports, except the harmless error of VideoToolbox', async () => {
+  it('passes on what ffmpeg reports, except the harmless error', async () => {
     const reported = replaceStderr();
-    const encoder = startScript('console.error("[h264 @ 0x1] Transfer function iec61966-2-1 is not supported.\\nNo space left on device"); process.stdin.resume()');
+    const encoder = startReportingScript('console.error("harmless\\nNo space left on device"); process.stdin.resume()');
     await encoder.finish();
     expect(reported).toEqual(['No space left on device\n']);
   });
 
   it('ends only after passing on all that ffmpeg reports, however slowly it is read', async () => {
     const reported = replaceStderr();
-    const encoder = startScript('for (let i = 0; i < 1000; i++) console.error(i); process.stdin.resume()');
+    const encoder = startReportingScript('for (let i = 0; i < 1000; i++) console.error(i); process.stdin.resume()');
     await encoder.finish();
     expect(reported).toHaveLength(1000);
   });

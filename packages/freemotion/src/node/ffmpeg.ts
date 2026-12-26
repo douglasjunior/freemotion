@@ -114,6 +114,8 @@ export type HardwareEncoder = {
   readonly profile?: string;
   /** Bitstream filter that writes the sRGB transfer function into the video, for encoders that leave it out in some ffmpeg versions. */
   readonly transferFilter?: string;
+  /** An error that the encoder reports although the video comes out right. */
+  readonly harmlessError?: RegExp;
   readonly qualityArgs: readonly string[];
 };
 
@@ -286,18 +288,14 @@ export async function hasEncoder(binary: string, name: string): Promise<boolean>
   return stdout.split(/\r?\n/).some(line => line.trim().split(/\s+/)[1] === name);
 }
 
-/** VideoToolbox reports this with ffmpeg 6. It has no effect on the video, because `transferFilter` writes the transfer function. */
-export const HARMLESS_ERROR = /Transfer function iec61966-2-1 is not supported\.$/;
-
 export class FfmpegExitError extends Error {
-  /** The first error that ffmpeg reported. */
-  readonly diagnostic: string;
+  /** The lines that ffmpeg printed, without the part of ffmpeg that each one comes from. */
+  readonly errors: readonly string[];
 
   constructor(task: string, code: number | null, stderr: string) {
     const output = stderr.trim();
     super(`freemotion: ffmpeg failed ${task} (code ${code}): ${output}`);
-    const firstError = output.split(/\r?\n/).find(line => !HARMLESS_ERROR.test(line))?.replace(/^\[[^\]]+ @ [^\]]+\]\s*/, '');
-    this.diagnostic = firstError || `ffmpeg exited with code ${code}`;
+    this.errors = output ? output.split(/\r?\n/).map(line => line.replace(/^\[[^\]]+ @ [^\]]+\]\s*/, '')) : [`ffmpeg exited with code ${code}`];
   }
 }
 

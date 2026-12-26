@@ -1,6 +1,7 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -8,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 export const REPO = fileURLToPath(new URL('..', import.meta.url));
 export const CLI = fileURLToPath(new URL('../dist/node/cli.js', import.meta.url));
 export const FIXTURE = fileURLToPath(new URL('./fixtures/basic', import.meta.url));
-/** The ffmpeg of the projects that `freemotion init` creates. It has its own name here so that the fixtures use the one of the system. */
-export const TEMPLATE_FFMPEG = createRequire(import.meta.url)('template-ffmpeg') as string;
+/** The ffmpeg that the projects created by `freemotion init` use. */
+export const STATIC_FFMPEG = createRequire(new URL('./fixtures/ffmpeg-static/package.json', import.meta.url))('ffmpeg-static') as string;
 export const SKILL_CLIPS_DIR = join(FIXTURE, 'public', 'skill');
 
 function generateClipWithFfmpeg(args: readonly string[], outputPath: string): void {
@@ -134,10 +135,18 @@ export function probe(file: string): Stream {
   return (JSON.parse(output) as { streams: Stream[] }).streams[0]!;
 }
 
-/** The transfer function written in the video itself, which can differ from the one in its container. */
-export function transferOfFirstFrame(file: string): string {
-  const output = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-read_intervals', '%+#1', '-show_entries', 'frame=color_transfer', '-of', 'json', file], { encoding: 'utf8' });
-  return (JSON.parse(output) as { frames: { color_transfer: string }[] }).frames[0]!.color_transfer;
+/** The transfer function written in the video itself. It is read from a NUT file, which does not store one, unlike MP4 and MOV. */
+export function transferInVideo(file: string): string | undefined {
+  const copy = join(mkdtempSync(join(tmpdir(), 'transfer-')), 'video.nut');
+  execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:v', '-c', 'copy', copy]);
+  const output = execFileSync('ffprobe', ['-v', 'error', '-read_intervals', '%+#1', '-show_entries', 'frame=color_transfer', '-of', 'json', copy], { encoding: 'utf8' });
+  return (JSON.parse(output) as { frames: { color_transfer?: string }[] }).frames[0]?.color_transfer;
+}
+
+/** Whether ffmpeg can encode a frame with a hardware encoder on this machine. */
+export function canEncode(ffmpeg: string, encoderArgs: readonly string[]): boolean {
+  const args = ['-f', 'lavfi', '-i', 'color=s=256x256', '-frames:v', '1', '-c:v', ...encoderArgs, '-f', 'null', '-'];
+  return spawnSync(ffmpeg, args, { stdio: 'ignore' }).status === 0;
 }
 
 /** RGB of the center pixel of frame `index` of an image or video file. */

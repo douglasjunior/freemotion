@@ -313,7 +313,7 @@ async function renderVideo(session: Session, job: RenderJob, format: VideoFormat
   const tempDir = await mkdtemp(join(tmpdir(), `freemotion-${job.id}-`));
   try {
     const video = join(tempDir, format === 'gif' ? 'frames.nut' : `video.${format}`);
-    const encoder = startEncoder(session.ffmpeg, ffmpegArgs(encoding, fps, video, choice?.encoder));
+    const encoder = startEncoder(session.ffmpeg, ffmpegArgs(encoding, fps, video, choice?.encoder), choice?.encoder?.harmlessError);
     let written = 0;
     let rendered = 0;
 

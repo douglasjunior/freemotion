@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { extname, join } from 'node:path';
+import { join } from 'node:path';
 
-import { centerPixel, ensureSkillClips, expectColor, FIXTURE, hasEncoder, pixelAt, probe, REPO, rightmostDarkPixel, run, TEMPLATE_FFMPEG, transferOfFirstFrame } from '../helpers.js';
+import { canEncode, centerPixel, ensureSkillClips, expectColor, FIXTURE, hasEncoder, pixelAt, probe, REPO, rightmostDarkPixel, run, STATIC_FFMPEG, transferInVideo } from '../helpers.js';
 
 
 const OUT = join(FIXTURE, 'out');
@@ -12,12 +12,10 @@ const FONT_DEST = join(FIXTURE, 'public/inter.woff2');
 const RED = [255, 0, 0];
 const BLUE = [0, 0, 255];
 const GREEN = [0, 255, 0];
-/** Printed by macOS itself, not by ffmpeg, when a virtual machine such as the ones of CI uses VideoToolbox. */
-const VIRTUAL_MAC_MESSAGE = 'IOServiceMatchingfailed for: AppleM2ScalerParavirtDriver\n';
 /** The `colr` atom with BT.709 primaries (1), sRGB transfer function (13) and BT.709 matrix (1), each in two bytes. */
-const SRGB_ATOM: Record<string, string> = {
-  '.mp4': 'colrnclx\0\x01\0\x0d\0\x01',
-  '.mov': 'colrnclc\0\x01\0\x0d\0\x01',
+const SRGB_ATOM = {
+  mp4: 'colrnclx\0\x01\0\x0d\0\x01',
+  mov: 'colrnclc\0\x01\0\x0d\0\x01',
 };
 
 describe('freemotion render', () => {
@@ -53,29 +51,53 @@ describe('freemotion render', () => {
     expect(settings).toMatch(/\bbitrate=512\b/);
   });
 
+  it('renders a valid video when hardware acceleration is optional', async () => {
+    const output = join(OUT, 'optional-hardware.mp4');
+    const { code, stdout, stderr } = await run(['render', 'Colors', '--hardware-acceleration', 'if-possible', '-o', output], FIXTURE);
+    expect(code, stderr).toBe(0);
+    expect(stdout).toMatch(/Encoding with (?:libx264 \(software\)|h264_(?:videotoolbox|nvenc) \(hardware accelerated\))\./);
+    expect(probe(output)).toMatchObject({ codec_name: 'h264', pix_fmt: 'yuv420p', nb_read_frames: '10' });
+  });
+
   // The ffmpeg of the projects that `freemotion init` creates is older than the one on most systems.
   describe.each([
     { version: 'the system', ffmpeg: 'ffmpeg' },
-    { version: 'the template', ffmpeg: TEMPLATE_FFMPEG },
-  ])('with optional hardware acceleration and the ffmpeg of $version', ({ ffmpeg }) => {
-    it.each([
-      { codec: 'h264', output: 'hardware-h264.mp4', args: [], stream: { codec_name: 'h264', pix_fmt: 'yuv420p' } },
-      { codec: 'h265', output: 'hardware-h265.mp4', args: [], stream: { codec_name: 'hevc', pix_fmt: 'yuv420p' } },
-      { codec: 'h265', output: 'hardware-h265-10bit.mp4', args: ['--pixel-format', 'yuv420p10le'], stream: { codec_name: 'hevc', pix_fmt: 'yuv420p10le' } },
-      { codec: 'prores', output: 'hardware-prores.mov', args: [], stream: { codec_name: 'prores', pix_fmt: 'yuv422p10le' } },
-    ])('renders $output marked as sRGB, without ffmpeg warnings', async ({ codec, output, args, stream }) => {
-      const file = join(OUT, output);
-      const { code, stdout, stderr } = await run(
-        ['render', 'Colors', '--codec', codec, ...args, '--hardware-acceleration', 'if-possible', '--ffmpeg', ffmpeg, '-o', file],
-        FIXTURE,
-      );
-      expect(code, stderr).toBe(0);
-      expect(stdout).toMatch(/Encoding with \w+ \((?:software|hardware accelerated)\)\./);
-      expect(stderr.replaceAll(VIRTUAL_MAC_MESSAGE, '')).toBe('');
-      expect(probe(file)).toMatchObject({ ...stream, nb_read_frames: '10' });
-      expect(transferOfFirstFrame(file)).toBe('iec61966-2-1');
-      expect(readFileSync(file).includes(SRGB_ATOM[extname(file)]!)).toBe(true);
-    });
+    { version: 'ffmpeg-static', ffmpeg: STATIC_FFMPEG },
+  ])('with the GPU and the ffmpeg of $version', ({ ffmpeg }) => {
+    const gpu = process.platform === 'darwin' ? 'videotoolbox' : 'nvenc';
+    const cases = [
+      { codec: 'h264', pixelFormat: 'yuv420p', encoder: `h264_${gpu}`, input: ['-pix_fmt', 'yuv420p'], stream: { codec_name: 'h264', profile: 'High', pix_fmt: 'yuv420p' } },
+      { codec: 'h265', pixelFormat: 'yuv420p', encoder: `hevc_${gpu}`, input: ['-pix_fmt', 'yuv420p'], stream: { codec_name: 'hevc', profile: 'Main', pix_fmt: 'yuv420p' } },
+      { codec: 'h265', pixelFormat: 'yuv420p10le', encoder: `hevc_${gpu}`, input: ['-pix_fmt', 'p010le', '-profile:v', 'main10'], stream: { codec_name: 'hevc', profile: 'Main 10', pix_fmt: 'yuv420p10le' } },
+      { codec: 'prores', pixelFormat: 'yuv422p10le', encoder: `prores_${gpu}`, input: ['-pix_fmt', 'p210le'], stream: { codec_name: 'prores', profile: 'HQ', pix_fmt: 'yuv422p10le' } },
+      // ffmpeg decodes ProRes 4444 to 12 bits.
+      { codec: 'prores', pixelFormat: 'yuva444p10le', encoder: `prores_${gpu}`, input: ['-pix_fmt', 'ayuv64le'], stream: { codec_name: 'prores', profile: '4444', pix_fmt: 'yuva444p12le' } },
+    ];
+
+    for (const { codec, pixelFormat, encoder, input, stream } of cases) {
+      const extension = codec === 'prores' ? 'mov' : 'mp4';
+      const profile = pixelFormat === 'yuva444p10le' ? ['--prores-profile', '4444'] : [];
+
+      it.runIf(canEncode(ffmpeg, [encoder, ...input]))(`renders ${codec} ${pixelFormat} marked as sRGB, without messages of ffmpeg`, async () => {
+        const output = join(OUT, `gpu-${codec}-${pixelFormat}.${extension}`);
+        // NVENC does not encode frames as small as the ones of the fixture.
+        const args = ['render', 'Colors', '--scale', '4', '--codec', codec, ...profile, '--pixel-format', pixelFormat, '--hardware-acceleration', 'required', '--ffmpeg', ffmpeg, '-o', output];
+        const { code, stdout, stderr } = await run(args, FIXTURE);
+        expect(code, stderr).toBe(0);
+        expect(stdout).toContain(`Encoding with ${encoder} (hardware accelerated).`);
+        // macOS may print messages of its own. The ones of ffmpeg start with `[encoder @ address]`.
+        expect(stderr).not.toMatch(/^\[\S+ @ /m);
+        expect(probe(output)).toMatchObject({ ...stream, nb_read_frames: '10' });
+        expect(transferInVideo(output)).toBe('iec61966-2-1');
+        expect(readFileSync(output).includes(SRGB_ATOM[extension])).toBe(true);
+      });
+    }
+  });
+
+  it('renders h265 in software without messages of ffmpeg-static', async () => {
+    const { code, stderr } = await run(['render', 'Colors', '--codec', 'h265', '--ffmpeg', STATIC_FFMPEG, '-o', join(OUT, 'quiet.mp4')], FIXTURE);
+    expect(code).toBe(0);
+    expect(stderr).toBe('');
   });
 
   it('fails when hardware acceleration is required with CRF and removes temporary files', async () => {

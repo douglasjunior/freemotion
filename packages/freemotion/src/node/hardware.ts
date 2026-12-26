@@ -11,9 +11,11 @@ export function isHardwareAcceleration(value: string): value is HardwareAccelera
 type Backend = {
   readonly encoders: Partial<Record<Codec, Pick<HardwareEncoder, 'name' | 'profile' | 'transferFilter'>>>;
   readonly qualityArgs: readonly string[];
+  readonly harmlessError?: RegExp;
 };
 
-// With ffmpeg 6, the one of `ffmpeg-static`, VideoToolbox leaves out the transfer function. The filters call sRGB 13.
+// With ffmpeg 6, the one of `ffmpeg-static`, VideoToolbox reports that it does not support the transfer function and
+// leaves it out of the video. The filters write it: they call sRGB 13.
 const videoToolbox: Backend = {
   encoders: {
     h264: { name: 'h264_videotoolbox', profile: 'high', transferFilter: 'h264_metadata=transfer_characteristics=13' },
@@ -21,6 +23,7 @@ const videoToolbox: Backend = {
     prores: { name: 'prores_videotoolbox', transferFilter: 'prores_metadata=color_trc=13' },
   },
   qualityArgs: ['-q:v', '70'],
+  harmlessError: /Transfer function iec61966-2-1 is not supported\.$/,
 };
 
 const nvenc: Backend = {
@@ -49,8 +52,6 @@ type EncoderRequest = ContainerEncoding & {
   readonly height: number;
   readonly fps: number;
   readonly platform?: NodeJS.Platform;
-  readonly probe?: typeof runFfmpeg;
-  readonly isIncluded?: typeof hasEncoder;
 };
 
 /** Looks up an encoder compatible with the platform and the requested settings. */
@@ -73,28 +74,33 @@ function findEncoder(
   if (crf !== undefined) {
     return { reason: '--crf is only available in software (use --video-bitrate for hardware encoding).' };
   }
-  return { encoder: { ...candidate, ...input, qualityArgs: backend.qualityArgs } };
+  return { encoder: { ...candidate, ...input, qualityArgs: backend.qualityArgs, harmlessError: backend.harmlessError } };
 }
 
-/** Encodes one frame because an encoder that ffmpeg includes can still fail with the available GPU, driver or render size. */
+/** Encodes one frame, because an encoder that ffmpeg includes may not work with this GPU, driver or render size. */
 async function probeEncoder(request: EncoderRequest, encoder: HardwareEncoder): Promise<EncoderUnavailable | undefined> {
-  const { ffmpeg, width, height, fps, imageFormat, probe = runFfmpeg, isIncluded = hasEncoder } = request;
+  const { ffmpeg, width, height, fps, imageFormat } = request;
+  if (!await hasEncoder(ffmpeg, encoder.name)) {
+    return { reason: `this ffmpeg was built without ${encoder.name} (${ffmpeg}). Choose another ffmpeg with --ffmpeg.` };
+  }
   const sourceFormat = imageFormat === 'jpeg' ? 'yuvj420p' : 'rgba';
   try {
-    if (!await isIncluded(ffmpeg, encoder.name)) {
-      return { reason: `this ffmpeg was built without ${encoder.name} (${ffmpeg}). Choose another ffmpeg with --ffmpeg.` };
-    }
-    await probe(ffmpeg, [
+    await runFfmpeg(ffmpeg, [
       '-f', 'lavfi', '-i', `color=c=black:s=${width}x${height}:r=${fps},format=${sourceFormat}`,
       ...videoEncodingArgs(request, encoder),
       '-frames:v', '1', '-f', 'null', '-',
     ], `probing ${encoder.name}`);
   } catch (error) {
-    const details = error instanceof FfmpegExitError ? error.diagnostic : error instanceof Error ? error.message : String(error);
-    const diagnostic = /[.!?]$/.test(details) ? details : `${details}.`;
-    return { reason: `${encoder.name} could not encode a ${width}×${height} frame: ${diagnostic}` };
+    return { reason: `${encoder.name} could not encode a ${width}×${height} frame: ${causeOf(error, encoder)}` };
   }
   return undefined;
+}
+
+function causeOf(error: unknown, { harmlessError }: HardwareEncoder): string {
+  const cause = error instanceof FfmpegExitError
+    ? error.errors.find(line => !harmlessError?.test(line)) ?? error.message
+    : String(error instanceof Error ? error.message : error);
+  return /[.!?]$/.test(cause) ? cause : `${cause}.`;
 }
 
 /** Selects a working hardware encoder or applies the requested fallback policy. */

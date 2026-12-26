@@ -1,10 +1,5 @@
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
-import { hasFfmpeg } from '../../test/ffmpeg.js';
-import { TEMPLATE_FFMPEG, transferOfFirstFrame } from '../../test/helpers.js';
-
-import { ENCODING_THREADS, FfmpegExitError, ffmpegArgs, runFfmpeg, SOFTWARE_ENCODERS, type Codec, type PixelFormat } from './ffmpeg.js';
+import * as ffmpegModule from './ffmpeg.js';
+import { ENCODING_THREADS, FfmpegExitError, ffmpegArgs, type Codec, type PixelFormat } from './ffmpeg.js';
 import { chooseEncoder } from './hardware.js';
 
 
@@ -26,14 +21,23 @@ const request = {
   height: 1080,
   fps: 24,
   platform: 'darwin',
-  isIncluded: () => Promise.resolve(true),
 } as const;
 
 describe('chooseEncoder', () => {
+  const runFfmpeg = vi.spyOn(ffmpegModule, 'runFfmpeg');
+  const hasEncoder = vi.spyOn(ffmpegModule, 'hasEncoder');
+
+  beforeEach(() => {
+    runFfmpeg.mockReset().mockResolvedValue();
+    hasEncoder.mockReset().mockResolvedValue(true);
+  });
+  afterAll(() => {
+    vi.restoreAllMocks();
+  });
+
   it('does not probe or log when acceleration is disabled', async () => {
-    const probe = vi.fn();
-    expect(await chooseEncoder({ ...request, mode: 'disable', probe })).toEqual({});
-    expect(probe).not.toHaveBeenCalled();
+    expect(await chooseEncoder({ ...request, mode: 'disable' })).toEqual({});
+    expect(runFfmpeg).not.toHaveBeenCalled();
   });
 
   it.each<{
@@ -47,7 +51,6 @@ describe('chooseEncoder', () => {
     { platform: 'linux', codec: 'h264', pixelFormat: 'yuv420p', name: 'h264_nvenc', input: 'yuv420p', args: ['-profile:v', 'high', '-rc', 'vbr', '-cq', '19', '-b:v', '0'] },
     { platform: 'win32', codec: 'h265', pixelFormat: 'yuv420p10le', name: 'hevc_nvenc', input: 'p010le', args: ['-profile:v', 'main10'] },
   ])('uses $name on $platform with $input', async ({ platform, codec, pixelFormat, name, input, args }) => {
-    const probe = vi.fn<typeof import('./ffmpeg.js').runFfmpeg>().mockResolvedValue(undefined);
     const alpha = pixelFormat === 'yuva444p10le';
     const options = {
       ...request,
@@ -58,11 +61,11 @@ describe('chooseEncoder', () => {
       proresProfile: alpha ? '4444' : 'hq',
       alpha,
     } satisfies Parameters<typeof chooseEncoder>[0];
-    const { encoder, message } = await chooseEncoder({ ...options, probe });
+    const { encoder, message } = await chooseEncoder(options);
     expect(encoder).toMatchObject({ name, pixelFormat: input });
     expect(message).toBe(`Encoding with ${name} (hardware accelerated).`);
 
-    const probeArgs = probe.mock.calls[0]?.[1] ?? [];
+    const probeArgs = runFfmpeg.mock.calls[0]?.[1] ?? [];
     expect(probeArgs.slice(0, 4)).toEqual(['-f', 'lavfi', '-i', 'color=c=black:s=1920x1080:r=24,format=rgba']);
     expect(probeArgs.slice(-5)).toEqual(['-frames:v', '1', '-f', 'null', '-']);
     expect(argument(probeArgs, '-c:v')).toBe(name);
@@ -83,53 +86,24 @@ describe('chooseEncoder', () => {
     { platform: 'darwin', codec: 'prores', pixelFormat: 'yuv422p10le', filter: 'prores_metadata=color_trc=13' },
     { platform: 'linux', codec: 'h264', pixelFormat: 'yuv420p', filter: undefined },
   ] as const)('marks $codec as sRGB on $platform', async ({ filter, ...options }) => {
-    const probe = vi.fn<typeof import('./ffmpeg.js').runFfmpeg>().mockResolvedValue(undefined);
-    await chooseEncoder({ ...request, ...options, probe });
-    const args = probe.mock.calls[0]?.[1] ?? [];
+    await chooseEncoder({ ...request, ...options });
+    const args = runFfmpeg.mock.calls[0]?.[1] ?? [];
     expect(argument(args, '-vf')).toContain('color_trc=iec61966-2-1:');
     expect(argument(args, '-bsf:v')).toBe(filter);
   });
 
-  describe.runIf(hasFfmpeg).each([
-    { version: 'the system', ffmpeg: 'ffmpeg' },
-    { version: 'the template', ffmpeg: TEMPLATE_FFMPEG },
-  ])('with the ffmpeg of $version', ({ ffmpeg }) => {
-    it.each([
-      { codec: 'h264', pixelFormat: 'yuv420p', extension: 'mp4' },
-      { codec: 'h265', pixelFormat: 'yuv420p', extension: 'mp4' },
-      { codec: 'prores', pixelFormat: 'yuv422p10le', extension: 'mov' },
-    ] as const)('writes sRGB into a $codec video that lacks a transfer function', async ({ codec, pixelFormat, extension }) => {
-      const { encoder } = await chooseEncoder({ ...request, codec, pixelFormat, probe: () => Promise.resolve() });
-      const encode = async (name: string, filter: readonly string[]) => {
-        const file = join(tmpdir(), `${name}-${codec}.${extension}`);
-        const source = `color=c=red:s=64x64:d=0.1,format=${pixelFormat},setparams=color_primaries=bt709:color_trc=unknown:colorspace=bt709`;
-        await runFfmpeg(ffmpeg, ['-f', 'lavfi', '-i', source, '-c:v', SOFTWARE_ENCODERS[codec], ...filter, file], 'encoding a sample');
-        return transferOfFirstFrame(file);
-      };
-      expect(await encode('unmarked', [])).toBeUndefined();
-      expect(await encode('marked', ['-bsf:v', encoder!.transferFilter!])).toBe('iec61966-2-1');
-    });
-  });
-
-  it.each(['if-possible', 'required'] as const)('says when ffmpeg was built without the encoder, with %s', async (mode) => {
-    const probe = vi.fn();
-    const outcome = chooseEncoder({ ...request, platform: 'linux', mode, probe, isIncluded: () => Promise.resolve(false) })
-      .then(({ message }) => message, (error: Error) => error.message);
-    expect(await outcome).toContain('this ffmpeg was built without h264_nvenc (ffmpeg). Choose another ffmpeg with --ffmpeg.');
-    expect(probe).not.toHaveBeenCalled();
-  });
-
-  it('falls back to software when the encoders of ffmpeg cannot be listed', async () => {
-    const isIncluded = () => Promise.reject(new Error('spawn EACCES'));
-    const { encoder, message } = await chooseEncoder({ ...request, mode: 'if-possible', probe: vi.fn(), isIncluded });
-    expect(encoder).toBeUndefined();
-    expect(message).toContain('spawn EACCES. Encoding with libx264 (software).');
+  it('says when ffmpeg was built without the encoder', async () => {
+    hasEncoder.mockResolvedValue(false);
+    const options = { ...request, platform: 'linux' } as const;
+    const cause = 'this ffmpeg was built without h264_nvenc (ffmpeg). Choose another ffmpeg with --ffmpeg.';
+    await expect(chooseEncoder(options)).rejects.toThrow(cause);
+    expect(await chooseEncoder({ ...options, mode: 'if-possible' })).toEqual({ message: expect.stringContaining(cause) });
+    expect(runFfmpeg).not.toHaveBeenCalled();
   });
 
   it('probes at the requested bitrate instead of the encoder quality default', async () => {
-    const probe = vi.fn<typeof import('./ffmpeg.js').runFfmpeg>().mockResolvedValue(undefined);
-    await chooseEncoder({ ...request, videoBitrate: 8_000_000, probe });
-    const args = probe.mock.calls[0]![1];
+    await chooseEncoder({ ...request, videoBitrate: 8_000_000 });
+    const args = runFfmpeg.mock.calls[0]![1];
     expect(args.slice(args.indexOf('-b:v'), args.indexOf('-b:v') + 2)).toEqual(['-b:v', '8000000']);
     expect(args).not.toContain('-q:v');
   });
@@ -140,24 +114,23 @@ describe('chooseEncoder', () => {
     { options: { codec: 'vp9', crf: 18 }, reason: 'vp9 has no supported hardware encoder' },
     { options: { pixelFormat: 'yuv444p', crf: 18 }, reason: '--pixel-format yuv444p' },
   ] as const)('declines without probing when blocked by $reason', async ({ options, reason }) => {
-    const probe = vi.fn();
-    const result = await chooseEncoder({ ...request, ...options, mode: 'if-possible', probe });
+    const result = await chooseEncoder({ ...request, ...options, mode: 'if-possible' });
     expect(result.encoder).toBeUndefined();
     expect(result.message).toContain(reason);
-    await expect(chooseEncoder({ ...request, ...options, probe })).rejects.toThrow(reason);
-    expect(probe).not.toHaveBeenCalled();
+    await expect(chooseEncoder({ ...request, ...options })).rejects.toThrow(reason);
+    expect(runFfmpeg).not.toHaveBeenCalled();
   });
 
   it('reports the probe error and tries again on a later render', async () => {
-    const probe = vi.fn().mockRejectedValueOnce(new Error('Cannot load libcuda.so.1')).mockResolvedValue(undefined);
-    const options = { ...request, platform: 'linux', mode: 'if-possible', probe } as const;
+    runFfmpeg.mockRejectedValueOnce(new Error('Cannot load libcuda.so.1'));
+    const options = { ...request, platform: 'linux', mode: 'if-possible' } as const;
     const fallback = await chooseEncoder(options);
     expect(fallback).toEqual({
       message: expect.stringMatching(/h264_nvenc.*Cannot load libcuda\.so\.1.*Encoding with libx264/),
     });
     const accelerated = await chooseEncoder(options);
     expect(accelerated.encoder?.name).toBe('h264_nvenc');
-    expect(probe).toHaveBeenCalledTimes(2);
+    expect(runFfmpeg).toHaveBeenCalledTimes(2);
   });
 
   it.each([
@@ -165,14 +138,14 @@ describe('chooseEncoder', () => {
     { lineEnding: 'CRLF', newline: '\r\n' },
   ])('reports the first ffmpeg diagnostic with $lineEnding line endings', async ({ newline }) => {
     const stderr = `[h264_videotoolbox @ 0x1] -q:v qscale not available for encoder. Use -b:v bitrate instead.${newline}Error while opening encoder`;
-    const probe = vi.fn().mockRejectedValue(new FfmpegExitError('probing h264_videotoolbox', 1, stderr));
-    const { message } = await chooseEncoder({ ...request, mode: 'if-possible', probe });
+    runFfmpeg.mockRejectedValue(new FfmpegExitError('probing h264_videotoolbox', 1, stderr));
+    const { message } = await chooseEncoder({ ...request, mode: 'if-possible' });
     expect(message).toBe('Hardware acceleration unavailable: h264_videotoolbox could not encode a 1920×1080 frame: -q:v qscale not available for encoder. Use -b:v bitrate instead. Encoding with libx264 (software).');
   });
 
   it('leaves out the harmless error of VideoToolbox when it gives the cause', async () => {
     const stderr = '[h264_videotoolbox @ 0x1] Transfer function iec61966-2-1 is not supported.\n[h264_videotoolbox @ 0x1] Error: cannot create compression session: -12908';
-    const probe = vi.fn().mockRejectedValue(new FfmpegExitError('probing h264_videotoolbox', 1, stderr));
-    await expect(chooseEncoder({ ...request, probe })).rejects.toThrow('frame: Error: cannot create compression session: -12908.');
+    runFfmpeg.mockRejectedValue(new FfmpegExitError('probing h264_videotoolbox', 1, stderr));
+    await expect(chooseEncoder(request)).rejects.toThrow('frame: Error: cannot create compression session: -12908.');
   });
 });
