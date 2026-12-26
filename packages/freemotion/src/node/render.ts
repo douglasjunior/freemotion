@@ -15,11 +15,11 @@ import { bundleCachePlugin, createStagingDir, isBundleCacheValid, publishBundle,
 import { startEncoder } from './encoder.js';
 import {
   assertFfmpeg,
-  DEFAULT_CODEC,
   DEFAULT_AUDIO_CODEC,
   ffmpegArgs,
   formatFromPath,
   isVideoFormat,
+  resolveEncoding,
   resolveFfmpeg,
   runFfmpeg,
   type AudioCodec,
@@ -33,6 +33,7 @@ import {
 } from './ffmpeg.js';
 import { encodeGif } from './gif.js';
 import { type GlBackend } from './gl.js';
+import { chooseEncoder, type HardwareAcceleration } from './hardware.js';
 import type { Logger } from './logger.js';
 import { MemoryMonitor } from './memory.js';
 import { produceInOrder } from './ordered-frames.js';
@@ -78,6 +79,10 @@ export type RenderOptions = {
   /** The most browsers drawing frames at once. There are fewer while the machine is low on memory. */
   readonly concurrency: number;
   readonly crf?: number;
+  /** Target video bitrate in bits per second. Replaces CRF. */
+  readonly videoBitrate?: number;
+  /** Whether to try or require a hardware encoder. Default: disable. */
+  readonly hardwareAcceleration?: HardwareAcceleration;
   /** Device pixel ratio: 2 renders twice the width and height. */
   readonly scale: number;
   /** Memory limit for decoded video frames in MB. Default: 512. */
@@ -259,35 +264,34 @@ function planFrames(meta: CompositionMeta, options: RenderOptions): { frames: nu
   return { frames: Array.from({ length: Math.floor((to - from) / step) + 1 }, (_, i) => from + i * step), fps: meta.fps / step };
 }
 
+function checkVideoSize(id: string, format: VideoFormat, width: number, height: number): void {
+  if (format !== 'gif' && (width % 2 !== 0 || height % 2 !== 0)) {
+    throw new Error(`"${id}" renders at ${width}×${height}; ${format.toUpperCase()} needs an even width and height.`);
+  }
+}
+
 async function renderVideo(session: Session, job: RenderJob, format: VideoFormat): Promise<RenderResult> {
   const { options, reporter } = session;
   const startedAt = Date.now();
-
-  const codec = options.codec ?? (format in DEFAULT_CODEC ? DEFAULT_CODEC[format as ContainerFormat] : undefined);
-  const proresProfile = options.proresProfile ?? (codec === 'prores' ? 'hq' : undefined);
-  const pixelFormat = options.pixelFormat ?? (
-    codec === 'prores'
-      ? (proresProfile === '4444' || proresProfile === '4444-xq' ? 'yuva444p10le' : 'yuv422p10le')
-      : (codec ? 'yuv420p' : undefined)
-  );
-
-  const hasAlpha = pixelFormat === 'yuva420p' || pixelFormat === 'yuva444p10le';
-  let imageFormat = options.imageFormat ?? 'png';
-  if (hasAlpha && options.imageFormat === 'jpeg') {
+  const encoding = resolveEncoding(format, options);
+  if (encoding.alpha && options.imageFormat === 'jpeg') {
     options.log.info('Warning: alpha output requires PNG capture; ignoring --image-format jpeg.');
-    imageFormat = 'png';
   }
-  const jpegQuality = options.jpegQuality ?? 92;
-
-  const tabOptions = { alpha: hasAlpha, imageFormat, jpegQuality };
+  const tabOptions = { alpha: encoding.alpha, imageFormat: encoding.imageFormat, jpegQuality: options.jpegQuality ?? 92 };
   const first = await openTab(session, job.id, tabOptions);
   const { meta } = first;
-
   const { frames, fps } = planFrames(meta, options);
-  const [width, height] = [meta.width * options.scale, meta.height * options.scale];
-  if (format !== 'gif' && (width % 2 !== 0 || height % 2 !== 0)) {
-    await first.close().catch(() => undefined);
-    throw new Error(`"${meta.id}" renders at ${width}×${height}; ${format.toUpperCase()} needs an even width and height.`);
+  const width = meta.width * options.scale;
+  const height = meta.height * options.scale;
+  checkVideoSize(meta.id, format, width, height);
+
+  const choice = encoding.format === 'gif'
+    ? undefined
+    : await chooseEncoder({
+      ...encoding, mode: options.hardwareAcceleration ?? 'disable', ffmpeg: session.ffmpeg, width, height, fps,
+    });
+  if (choice?.message) {
+    options.log.info(choice.message);
   }
 
   const collector = new AudioCollector();
@@ -309,7 +313,7 @@ async function renderVideo(session: Session, job: RenderJob, format: VideoFormat
   const tempDir = await mkdtemp(join(tmpdir(), `freemotion-${job.id}-`));
   try {
     const video = join(tempDir, format === 'gif' ? 'frames.nut' : `video.${format}`);
-    const encoder = startEncoder(session.ffmpeg, ffmpegArgs({ format, fps, codec, pixelFormat, proresProfile, imageFormat, crf: options.crf, output: video }));
+    const encoder = startEncoder(session.ffmpeg, ffmpegArgs(encoding, fps, video, choice?.encoder));
     let written = 0;
     let rendered = 0;
 

@@ -24,6 +24,7 @@ import {
   type ProResProfile,
 } from './ffmpeg.js';
 import { GL_BACKENDS, isGlBackend, type GlBackend } from './gl.js';
+import { HARDWARE_ACCELERATION_MODES, isHardwareAcceleration } from './hardware.js';
 import type { RenderOptions } from './render.js';
 import type { StudioOptions } from './studio.js';
 
@@ -88,6 +89,8 @@ Options
   --pixel-format <format>     Pixel format (default: yuv420p)
   --prores-profile <profile>  ProRes profile: proxy, lt, standard, hq, 4444, 4444-xq (default: hq)
   --crf <n>                   Quality for mp4/webm, lower is better (default: 18 for h264, 20 for h265, 32 for vp9)
+  --video-bitrate <rate>      Target bitrate for h264, h265 or vp9 (minimum 1k, e.g. 8M or 5000k)
+  --hardware-acceleration <mode>  disable, if-possible or required (default: disable)
   --audio-codec <codec>       Audio codec: aac (default for mp4/mov) or opus (default for webm)
   --muted                     Mute all audio in the rendered video
   --silent-audio              Add a silent audio track when no audio is present (or when --muted)
@@ -157,6 +160,26 @@ function positive(value: string | undefined, flag: string): number | undefined {
     throw new Error(`${flag} must be a positive number (got "${value}").`);
   }
   return number;
+}
+
+function parseVideoBitrate(value: string | undefined): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const match = /^(\d+(?:\.\d*)?|\.\d+)([kKmM]?)$/.exec(value);
+  const invalidBitrate = () => new Error(`--video-bitrate must be at least 1k (1000 bits per second), with an optional k, K, M or m suffix (got "${value}").`);
+  if (!match) {
+    throw invalidBitrate();
+  }
+  const [, number, suffix] = match;
+  const unit = suffix?.toLowerCase();
+  const multiplier = unit === 'm' ? 1_000_000 : unit === 'k' ? 1000 : 1;
+  const bits = Number(number) * multiplier;
+  const rounded = Math.round(bits);
+  if (!Number.isSafeInteger(rounded) || bits < 1000) {
+    throw invalidBitrate();
+  }
+  return rounded;
 }
 
 /** `"30-89"` → `[30, 89]`; `"30"` → `[30, 30]`. */
@@ -273,6 +296,8 @@ export function parseCommand(argv: readonly string[], { cwd, env }: { readonly c
           'pixel-format': { type: 'string' },
           'prores-profile': { type: 'string' },
           crf: { type: 'string' },
+          'video-bitrate': { type: 'string' },
+          'hardware-acceleration': { type: 'string' },
           muted: { type: 'boolean' },
           'silent-audio': { type: 'boolean' },
           'audio-codec': { type: 'string' },
@@ -302,7 +327,7 @@ export function parseCommand(argv: readonly string[], { cwd, env }: { readonly c
       if (!values.all && positionals.length === 0) {
         throw new Error('Which composition? Pass its id (freemotion render MyVideo) or --all.');
       }
-      if (values.format && !(OUTPUT_FORMATS as readonly string[]).includes(values.format)) {
+      if (values.format !== undefined && !(OUTPUT_FORMATS as readonly string[]).includes(values.format)) {
         throw new Error(`--format must be one of ${OUTPUT_FORMATS.join(', ')} (got "${values.format}").`);
       }
       if (values.gl !== undefined && !isGlBackend(values.gl)) {
@@ -312,7 +337,7 @@ export function parseCommand(argv: readonly string[], { cwd, env }: { readonly c
         throw new Error('Use --frame for a still image or --frames for a video range, not both.');
       }
 
-      if (values['image-format'] && !(IMAGE_FORMATS as readonly string[]).includes(values['image-format'])) {
+      if (values['image-format'] !== undefined && !(IMAGE_FORMATS as readonly string[]).includes(values['image-format'])) {
         throw new Error(`--image-format must be one of ${IMAGE_FORMATS.join(', ')} (got "${values['image-format']}").`);
       }
 
@@ -325,7 +350,7 @@ export function parseCommand(argv: readonly string[], { cwd, env }: { readonly c
         jpegQuality = number;
       }
 
-      if (values.codec && !(CODECS as readonly string[]).includes(values.codec)) {
+      if (values.codec !== undefined && !(CODECS as readonly string[]).includes(values.codec)) {
         throw new Error(`--codec must be one of ${CODECS.join(', ')} (got "${values.codec}").`);
       }
 
@@ -334,7 +359,7 @@ export function parseCommand(argv: readonly string[], { cwd, env }: { readonly c
         ?? outputExtFormat
         ?? (values.frame !== undefined ? 'png' : 'mp4');
 
-      if (values.codec) {
+      if (values.codec !== undefined) {
         if (targetFormat !== 'mp4' && targetFormat !== 'webm' && targetFormat !== 'mov') {
           throw new Error(`Format "${targetFormat}" does not support --codec.`);
         }
@@ -349,7 +374,7 @@ export function parseCommand(argv: readonly string[], { cwd, env }: { readonly c
           ? DEFAULT_CODEC[targetFormat as ContainerFormat]
           : undefined);
 
-      if (values['prores-profile']) {
+      if (values['prores-profile'] !== undefined) {
         if (!(PRORES_PROFILES as readonly string[]).includes(values['prores-profile'])) {
           throw new Error(`--prores-profile must be one of ${PRORES_PROFILES.join(', ')} (got "${values['prores-profile']}").`);
         }
@@ -362,7 +387,27 @@ export function parseCommand(argv: readonly string[], { cwd, env }: { readonly c
         throw new Error('--crf cannot be used with prores.');
       }
 
-      if (values['pixel-format']) {
+      if (values['video-bitrate'] !== undefined) {
+        if (!effectiveCodec) {
+          throw new Error(`Format "${targetFormat}" does not support --video-bitrate.`);
+        }
+        if (effectiveCodec === 'prores') {
+          throw new Error('--video-bitrate cannot be used with prores.');
+        }
+        if (values.crf !== undefined) {
+          throw new Error('Use either --video-bitrate or --crf.');
+        }
+      }
+
+      const hardwareAcceleration = values['hardware-acceleration'] ?? 'disable';
+      if (!isHardwareAcceleration(hardwareAcceleration)) {
+        throw new Error(`--hardware-acceleration must be one of ${HARDWARE_ACCELERATION_MODES.join(', ')} (got "${hardwareAcceleration}").`);
+      }
+      if (hardwareAcceleration === 'required' && !effectiveCodec) {
+        throw new Error(`Format "${targetFormat}" does not support --hardware-acceleration required.`);
+      }
+
+      if (values['pixel-format'] !== undefined) {
         if (!(PIXEL_FORMATS as readonly string[]).includes(values['pixel-format'])) {
           throw new Error(`--pixel-format must be one of ${PIXEL_FORMATS.join(', ')} (got "${values['pixel-format']}").`);
         }
@@ -382,11 +427,11 @@ export function parseCommand(argv: readonly string[], { cwd, env }: { readonly c
         }
       }
 
-      if (values['audio-codec'] && !(AUDIO_CODECS as readonly string[]).includes(values['audio-codec'])) {
+      if (values['audio-codec'] !== undefined && !(AUDIO_CODECS as readonly string[]).includes(values['audio-codec'])) {
         throw new Error(`--audio-codec must be one of ${AUDIO_CODECS.join(', ')} (got "${values['audio-codec']}").`);
       }
 
-      if (values['audio-codec']) {
+      if (values['audio-codec'] !== undefined) {
         if (targetFormat !== 'mp4' && targetFormat !== 'webm' && targetFormat !== 'mov') {
           throw new Error(`Format "${targetFormat}" does not support --audio-codec.`);
         }
@@ -423,6 +468,8 @@ export function parseCommand(argv: readonly string[], { cwd, env }: { readonly c
           pixelFormat: values['pixel-format'] as PixelFormat | undefined,
           proresProfile: values['prores-profile'] as ProResProfile | undefined,
           crf: values.crf === undefined ? undefined : integer(values.crf, '--crf', 0),
+          videoBitrate: parseVideoBitrate(values['video-bitrate']),
+          hardwareAcceleration,
           muted: values.muted,
           silentAudio: values['silent-audio'],
           audioCodec: values['audio-codec'] as AudioCodec | undefined,

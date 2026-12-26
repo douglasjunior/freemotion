@@ -1,10 +1,12 @@
+import { createRateTracker } from './eta.js';
 import type { Logger } from './logger.js';
 
 
+type FrameProgress = { readonly phase: 'render' | 'encode'; readonly id: string; readonly done: number; readonly total: number };
+
 export type ProgressEvent =
   | { readonly phase: 'bundle'; readonly status: 'start' | 'done' }
-  | { readonly phase: 'render'; readonly id: string; readonly done: number; readonly total: number }
-  | { readonly phase: 'encode'; readonly id: string; readonly done: number; readonly total: number }
+  | FrameProgress
   | { readonly phase: 'audio'; readonly id: string }
   | { readonly phase: 'mux'; readonly id: string }
   | { readonly phase: 'done'; readonly id: string; readonly output: string; readonly frames: number; readonly seconds: number }
@@ -29,6 +31,12 @@ export type ReporterOptions = {
   readonly now?: () => number;
 };
 
+type ReportTime = { lastReported?: number };
+type TerminalProgress = ReportTime & {
+  phase: FrameProgress['phase'];
+  tracker?: ReturnType<typeof createRateTracker>;
+};
+
 export function createReporter({
   mode,
   stdout = process.stdout,
@@ -36,55 +44,66 @@ export function createReporter({
   throttleMs = 250,
   now = Date.now,
 }: ReporterOptions = {}): Reporter {
-  const isJson = mode === 'json';
-  const lastTimes = new Map<string, number>();
-  const hasEncode = new Set<string>();
-
-  const reportProgress = (message: string) => {
-    if (log) {
-      log.progress(message);
-    } else if ('isTTY' in stdout && Boolean((stdout as NodeJS.WriteStream).isTTY)) {
-      stdout.write(`\r\x1b[2K${message}`);
+  const shouldReport = (state: ReportTime, event: FrameProgress, time: number) => {
+    if (event.done === event.total || time - (state.lastReported ?? -Infinity) >= throttleMs) {
+      state.lastReported = time;
+      return true;
     }
+    return false;
   };
 
-  return {
-    event: (e: ProgressEvent) => {
-      if (isJson) {
-        if (e.phase === 'render' || e.phase === 'encode') {
-          const key = `${e.phase}:${e.id}`;
-          const last = lastTimes.get(key) ?? -Infinity;
-          const currentTime = now();
-          const isFinal = e.done === e.total;
-          if (isFinal || currentTime - last >= throttleMs) {
-            lastTimes.set(key, currentTime);
-            stdout.write(`${JSON.stringify(e)}\n`);
+  if (mode === 'json') {
+    const compositions = new Map<string, Record<FrameProgress['phase'], ReportTime>>();
+    return {
+      event: (event) => {
+        if (event.phase === 'render' || event.phase === 'encode') {
+          let state = compositions.get(event.id);
+          if (!state) {
+            state = { render: {}, encode: {} };
+            compositions.set(event.id, state);
           }
-        } else {
-          stdout.write(`${JSON.stringify(e)}\n`);
+          if (!shouldReport(state[event.phase], event, now())) {
+            return;
+          }
         }
+        stdout.write(`${JSON.stringify(event)}\n`);
+      },
+    };
+  }
+
+  const compositions = new Map<string, TerminalProgress>();
+  return {
+    event: (event) => {
+      if (event.phase !== 'render' && event.phase !== 'encode') {
         return;
       }
+      let state = compositions.get(event.id);
+      if (!state) {
+        state = { phase: event.phase };
+        compositions.set(event.id, state);
+      } else if (state.phase !== event.phase) {
+        if (event.phase === 'render') {
+          return;
+        }
+        state.phase = event.phase;
+        state.tracker = undefined;
+      }
 
-      if (e.phase === 'encode') {
-        hasEncode.add(e.id);
-        const key = `default:${e.id}`;
-        const last = lastTimes.get(key) ?? -Infinity;
-        const currentTime = now();
-        const isFinal = e.done === e.total;
-        if (isFinal || currentTime - last >= throttleMs) {
-          lastTimes.set(key, currentTime);
-          reportProgress(`${e.id} · ${e.done}/${e.total} frames`);
-        }
-      } else if (e.phase === 'render' && !hasEncode.has(e.id)) {
-        const key = `default:${e.id}`;
-        const last = lastTimes.get(key) ?? -Infinity;
-        const currentTime = now();
-        const isFinal = e.done === e.total;
-        if (isFinal || currentTime - last >= throttleMs) {
-          lastTimes.set(key, currentTime);
-          reportProgress(`${e.id} · ${e.done}/${e.total} frames`);
-        }
+      const time = now();
+      if (event.done === event.total) {
+        state.tracker = undefined;
+      } else {
+        state.tracker ??= createRateTracker();
+      }
+      const rate = state.tracker?.(time, event.done, event.total);
+      if (!shouldReport(state, event, time)) {
+        return;
+      }
+      const message = `${event.id} · ${event.done}/${event.total} frames${rate ? ` · ${rate}` : ''}`;
+      if (log) {
+        log.progress(message);
+      } else if ('isTTY' in stdout && stdout.isTTY) {
+        stdout.write(`\r\x1b[2K${message}`);
       }
     },
   };

@@ -52,7 +52,8 @@ packages/freemotion/
 │       ├── render.ts         # Build → preview server → Chromium browsers → ffmpeg
 │       ├── video/            # Frame server, decoding and LRU cache
 │       ├── audio/            # Audio collection, planning and mixing
-│       ├── progress.ts, gl.ts, bundle-cache.ts, glob-directories.ts, public-dir.ts
+│       ├── progress.ts, eta.ts # Terminal and JSON progress, recent rendering speed and time left
+│       ├── gl.ts, bundle-cache.ts, glob-directories.ts, public-dir.ts
 │       ├── ordered-frames.ts # Parallel capture, in-order consumption, bounded memory
 │       ├── memory.ts         # Reads the memory left on the machine and rates it
 │       ├── browser-pool.ts   # Browsers of a render: one for each tab that is open
@@ -60,6 +61,7 @@ packages/freemotion/
 │       ├── encoder.ts        # The ffmpeg that encodes the frames as they are drawn
 │       ├── gif.ts            # GIF encoding from the captured frames, in two passes
 │       ├── ffmpeg.ts         # Encoder arguments; finds ffmpeg (flag, env, project's ffmpeg-static, PATH)
+│       ├── hardware.ts       # Selects and probes hardware encoders
 │       ├── browser.ts, studio.ts, init.ts, project.ts, paths.ts, logger.ts
 ├── templates/default/        # What `freemotion init` copies (`_gitignore` becomes `.gitignore`)
 ├── test/                     # e2e suite, in a folder per area (front-end, back-end, cli, three), and its fixtures

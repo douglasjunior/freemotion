@@ -139,6 +139,44 @@ describe('parseCommand', () => {
     });
   });
 
+  it.each([
+    ['8M', 8_000_000],
+    ['5000k', 5_000_000],
+    ['512K', 512_000],
+    ['1.5m', 1_500_000],
+    ['500000', 500_000],
+    ['.001M', 1000],
+    ['1.001k', 1001],
+  ])('parses a video bitrate of %s into %i bits per second', (rate, bits) => {
+    expect(parse('render', 'Intro', '--video-bitrate', rate)).toMatchObject({ options: { videoBitrate: bits } });
+  });
+
+  it.each(['0', '0.1', '999', '0.9k', '0M', '-1M', '', '5Mbps', 'NaN', '0x10', '8M ', '8M\n'])('rejects a video bitrate of "%s"', (rate) => {
+    expect(() => parse('render', 'Intro', `--video-bitrate=${rate}`)).toThrow(/--video-bitrate must be at least 1k/);
+  });
+
+  it('rejects using --video-bitrate with CRF or ProRes', () => {
+    expect(() => parse('render', 'Intro', '--video-bitrate', '8M', '--crf', '0')).toThrow(/--video-bitrate or --crf/);
+    expect(() => parse('render', 'Intro', '-o', 'intro.mov', '--video-bitrate', '8M')).toThrow(/--video-bitrate cannot be used with prores/);
+  });
+
+  it.each(['gif', 'png', 'svg'])('rejects bitrate and required hardware encoding for %s', (format) => {
+    expect(() => parse('render', 'Intro', '--format', format, '--video-bitrate', '8M')).toThrow(/does not support --video-bitrate/);
+    expect(() => parse('render', 'Intro', '--format', format, '--hardware-acceleration', 'required')).toThrow(/does not support --hardware-acceleration required/);
+    expect(parse('render', 'Intro', '--format', format, '--hardware-acceleration', 'if-possible')).toMatchObject({
+      options: { hardwareAcceleration: 'if-possible' },
+    });
+  });
+
+  it.each(['disable', 'if-possible', 'required'])('parses hardware acceleration mode %s', (mode) => {
+    expect(parse('render', 'Intro', '--hardware-acceleration', mode)).toMatchObject({ options: { hardwareAcceleration: mode } });
+  });
+
+  it('defaults to disabled hardware acceleration and rejects unknown modes', () => {
+    expect(parse('render', 'Intro')).toMatchObject({ options: { hardwareAcceleration: 'disable' } });
+    expect(() => parse('render', 'Intro', '--hardware-acceleration', 'auto')).toThrow(/--hardware-acceleration must be one of/);
+  });
+
   it('parses audio flags for mp4, webm and mov', () => {
     expect(parse('render', 'Intro', '--muted')).toMatchObject({
       options: { muted: true },
@@ -197,6 +235,7 @@ describe('parseCommand', () => {
     [['render'], /Which composition/],
     [['render', 'A', '--all'], /not both/],
     [['render', 'A', '--format', 'avi'], /--format must be one of/],
+    [['render', 'A', '--format='], /--format must be one of/],
     [['render', 'A', '--frame', '1', '--frames', '1-2'], /--frame for a still/],
     [['render', 'A', '--frame=-1'], /--frame must be an integer/],
     [['render', 'A', '--scale', '0'], /--scale must be a positive/],
@@ -206,10 +245,12 @@ describe('parseCommand', () => {
     [['render', 'A', '--video-cache-mb=-5'], /--video-cache-mb must be an integer of at least 1/],
     [['render', 'A', '--video-cache-mb', 'abc'], /--video-cache-mb must be an integer of at least 1/],
     [['render', 'A', '--image-format', 'bmp'], /--image-format must be one of/],
+    [['render', 'A', '--image-format='], /--image-format must be one of/],
     [['render', 'A', '--jpeg-quality', '0'], /--jpeg-quality must be an integer between 1 and 100/],
     [['render', 'A', '--jpeg-quality', '101'], /--jpeg-quality must be an integer between 1 and 100/],
     [['render', 'A', '--jpeg-quality', 'abc'], /--jpeg-quality must be an integer between 1 and 100/],
     [['render', 'A', '--codec', 'av1'], /--codec must be one of/],
+    [['render', 'A', '--codec='], /--codec must be one of/],
     [['render', 'A', '--codec', 'vp9'], /Format "mp4" does not support codec "vp9"/],
     [['render', 'A', '--codec', 'prores'], /Format "mp4" does not support codec "prores"/],
     [['render', 'A', '-o', 'out.webm', '--codec', 'h264'], /Format "webm" does not support codec "h264"/],
@@ -219,7 +260,9 @@ describe('parseCommand', () => {
     [['render', 'A', '-o', 'out.mov', '--crf', '18'], /--crf cannot be used with prores/],
     [['render', 'A', '--codec', 'h264', '--prores-profile', 'hq'], /--prores-profile is only valid with prores codec/],
     [['render', 'A', '-o', 'out.mov', '--prores-profile', 'lossless'], /--prores-profile must be one of/],
+    [['render', 'A', '--format', 'mov', '--prores-profile='], /--prores-profile must be one of/],
     [['render', 'A', '--pixel-format', 'rgb24'], /--pixel-format must be one of/],
+    [['render', 'A', '--pixel-format='], /--pixel-format must be one of/],
     [['render', 'A', '--codec', 'h264', '--pixel-format', 'yuva420p'], /Codec "h264" does not support pixel format "yuva420p"/],
     [['render', 'A', '-o', 'out.webm', '--pixel-format', 'yuv422p'], /Codec "vp9" does not support pixel format "yuv422p"/],
     [['render', 'A', '-o', 'out.mov', '--pixel-format', 'yuv420p'], /Codec "prores" does not support pixel format "yuv420p"/],
@@ -228,6 +271,7 @@ describe('parseCommand', () => {
     [['render', 'A', '-o', 'out.mov', '--pixel-format', 'yuva444p10le'], /ProRes 4444 profiles need --pixel-format yuva444p10le/],
     [['render', 'A', '-o', 'out.gif', '--pixel-format', 'yuv420p'], /Format "gif" does not support --pixel-format/],
     [['render', 'A', '--audio-codec', 'flac'], /--audio-codec must be one of/],
+    [['render', 'A', '--audio-codec='], /--audio-codec must be one of/],
     [['render', 'A', '--audio-codec', 'opus'], /Format "mp4" does not support audio codec "opus"/],
     [['render', 'A', '-o', 'out.mov', '--audio-codec', 'opus'], /Format "mov" does not support audio codec "opus"/],
     [['render', 'A', '-o', 'out.webm', '--audio-codec', 'aac'], /Format "webm" does not support audio codec "aac"/],
@@ -242,6 +286,9 @@ describe('parseCommand', () => {
     [['render', 'A', '--timeout', 'abc'], /--timeout must be an integer of at least 1000/],
     [['render', 'A', '--progress', 'invalid'], /--progress must be json/],
     [['render', 'A', '--gl', 'invalid'], /--gl must be one of/],
+    [['render', 'A', '--hardware-acceleration='], /--hardware-acceleration must be one of/],
+    [['render', 'A', '--progress='], /--progress must be json/],
+    [['render', 'A', '--gl='], /--gl must be one of/],
     [['browser'], /browser requires a subcommand/],
     [['browser', 'foo'], /Unknown browser subcommand "foo"/],
     [['render', 'A', '--bogus'], /Unknown option/],
