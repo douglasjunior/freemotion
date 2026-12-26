@@ -321,7 +321,7 @@ npx freemotion render --all                      # every composition, to out/
 
 ### Hardware acceleration
 
-Use `--hardware-acceleration if-possible` to try the hardware encoder and log the reason for any software fallback. Use `required` to fail if the encoder cannot start at the requested frame size and settings. When the settings allow hardware encoding, freemotion tests the encoder with one frame. Hardware acceleration speeds up encoding only. Drawing frames in Chromium usually takes most of the time.
+Use `--hardware-acceleration if-possible` to try the hardware encoder and log the reason for any software fallback. Use `required` to fail if the encoder cannot start at the requested frame size and settings. When the settings allow hardware encoding, freemotion tests the encoder with one frame. Hardware acceleration speeds up encoding, not drawing the frames, so the gain depends on the video. On an Apple M5, 10 seconds of game footage took 9 seconds to render instead of 19 at 1080p, and 31 instead of 68 at 4K. Simple animations, which are quick to encode, took about the same time.
 
 - **macOS** uses Apple VideoToolbox for H.264 (`yuv420p`), H.265 (`yuv420p` or `yuv420p10le`) and ProRes (`yuv422p10le` or `yuva444p10le` for 4444 profiles). VideoToolbox is verified on Apple silicon. Use `--video-bitrate` for H.264 or H.265 on Intel Macs.
 - **Linux and Windows** use NVIDIA NVENC for H.264 (`yuv420p`) and H.265 (`yuv420p` or `yuv420p10le`). It is verified on Windows and on Linux under WSL. On Linux, the `ffmpeg-static` of new projects is built without NVENC: install ffmpeg on the system and pass `--ffmpeg ffmpeg`.
