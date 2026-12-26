@@ -25,7 +25,7 @@ export type GetFrameOptions = {
 export type FrameServiceOptions = {
   readonly ffmpeg?: string;
   readonly cacheBytes?: number;
-  readonly memory: Pick<MemoryMonitor, 'getLevel'>;
+  readonly memory: Pick<MemoryMonitor, 'getStatus'>;
   readonly spawn?: typeof spawn;
 };
 
@@ -58,7 +58,7 @@ export class FrameService {
   private readonly ffmpeg: string;
   private readonly cache: ByteLruCache<FrameResult>;
   private readonly spawnFn: typeof spawn;
-  private readonly memory: Pick<MemoryMonitor, 'getLevel'>;
+  private readonly memory: Pick<MemoryMonitor, 'getStatus'>;
   private decoders: { readonly sourceKey: string; readonly decoder: FrameDecoder }[] = [];
   /** Requests waiting for a decoder to become idle. */
   private waiting: (() => void)[] = [];
@@ -145,7 +145,7 @@ export class FrameService {
   }
 
   private async maxDecoders(): Promise<number> {
-    const level = await this.memory.getLevel();
+    const { level } = await this.memory.getStatus();
     return level === 'low' || level === 'critical' ? 1 : MAX_DECODERS;
   }
 

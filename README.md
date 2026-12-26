@@ -332,7 +332,7 @@ With hardware encoding, H.264 and H.265 default to VideoToolbox quality 70 or NV
 
 Rendering a video or a GIF adapts to the memory the machine has left, so a heavy composition takes longer instead of freezing the computer:
 
-- It starts with one headless browser and opens the others, up to `--concurrency`, only while there is memory to spare. When memory runs low it closes them, down to one, and waits before opening them again.
+- It starts with one headless browser and opens the others, up to `--concurrency`, while there is room for one more besides the memory it keeps free. When memory runs low it closes them, down to one, and waits before opening them again. The first time either happens in a video, it says that it is rendering with fewer browsers.
 - At most four videos are decoded at a time, and one when memory is low. A composition can show more: they take turns, and it takes longer.
 - ffmpeg uses a limited number of threads, since each one holds frames in memory.
 - If memory is still about to run out with a single browser, the render stops with an error. Close other programs or render at a smaller size with `--scale`.
