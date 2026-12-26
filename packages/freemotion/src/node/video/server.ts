@@ -14,7 +14,7 @@ export type VideoServerOptions = {
   readonly ffmpeg?: string;
   readonly publicDir: string;
   readonly cacheBytes?: number;
-  readonly memory: Pick<MemoryMonitor, 'getLevel'>;
+  readonly memory: Pick<MemoryMonitor, 'getStatus'>;
   readonly spawn?: typeof spawn;
 };
 

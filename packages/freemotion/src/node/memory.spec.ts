@@ -39,7 +39,7 @@ describe('readMemory', () => {
 });
 
 describe('MemoryMonitor', () => {
-  /** A monitor asked for the level every 600 ms. */
+  /** A monitor asked for the status every 600 ms. */
   const monitorOf = (reading: MemoryReading) => {
     let time = 0;
     return new MemoryMonitor(async () => reading, () => (time += 600));
@@ -47,23 +47,31 @@ describe('MemoryMonitor', () => {
   const gigabytes = (total: number, available: number) => ({ total: total * GB, available: available * GB });
 
   it.each([
-    { total: 16, available: 8, level: 'plenty' },
-    { total: 16, available: 3, level: 'enough' },
-    { total: 16, available: 2, level: 'low' },
-    { total: 4, available: 1, level: 'plenty' },
-    { total: 4, available: 0.5, level: 'low' },
-    { total: 128, available: 7, level: 'plenty' },
-    { total: 128, available: 3.9, level: 'low' },
-  ])('calls $available GB of $total GB $level', async ({ total, available, level }) => {
-    await expect(monitorOf({ machine: gigabytes(total, available) }).getLevel()).resolves.toBe(level);
+    { total: 16, available: 8, level: 'enough', spare: 5.3 },
+    { total: 16, available: 2.5, level: 'enough', spare: -0.2 },
+    { total: 16, available: 2, level: 'low', spare: -0.7 },
+    { total: 4, available: 1, level: 'enough', spare: 0.325 },
+    { total: 4, available: 0.5, level: 'low', spare: -0.175 },
+    { total: 128, available: 7, level: 'enough', spare: 2.5 },
+    { total: 128, available: 3.5, level: 'low', spare: -1 },
+  ])('calls $available GB of $total GB $level, with $spare GB to spare', async ({ total, available, level, spare }) => {
+    const status = await monitorOf({ machine: gigabytes(total, available) }).getStatus();
+    expect(status.level).toBe(level);
+    expect(status.spare / GB).toBeCloseTo(spare);
   });
 
   it('goes by the container when it has less room than the machine', async () => {
     const monitor = monitorOf({ machine: gigabytes(64, 32), container: gigabytes(4, 0.5) });
-    await expect(monitor.getLevel()).resolves.toBe('low');
+    await expect(monitor.getStatus()).resolves.toMatchObject({ level: 'low' });
   });
 
-  const levelsOverTime = async (monitor: MemoryMonitor) => [await monitor.getLevel(), await monitor.getLevel(), await monitor.getLevel()];
+  const levelsOverTime = async (monitor: MemoryMonitor) => {
+    const levels = [];
+    for (let i = 0; i < 3; i++) {
+      levels.push((await monitor.getStatus()).level);
+    }
+    return levels;
+  };
 
   it('calls it critical when almost nothing is left for a while', async () => {
     await expect(levelsOverTime(monitorOf({ machine: gigabytes(16, 0.3) }))).resolves.toEqual(['low', 'low', 'critical']);
@@ -79,13 +87,22 @@ describe('MemoryMonitor', () => {
     const read = vi.fn(async () => ({ machine: gigabytes(16, 8) }));
     const monitor = new MemoryMonitor(read, () => time);
 
-    await monitor.getLevel();
+    await monitor.getStatus();
     time = 499;
-    await monitor.getLevel();
+    await monitor.getStatus();
     expect(read).toHaveBeenCalledTimes(1);
 
     time = 500;
-    await monitor.getLevel();
+    await monitor.getStatus();
     expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads the memory again right away when asked to', async () => {
+    const readings = [gigabytes(16, 8), gigabytes(16, 2)];
+    const monitor = new MemoryMonitor(async () => ({ machine: readings.shift()! }), () => 0);
+
+    await expect(monitor.getStatus()).resolves.toMatchObject({ level: 'enough' });
+    await expect(monitor.refreshStatus()).resolves.toMatchObject({ level: 'low' });
+    await expect(monitor.getStatus()).resolves.toMatchObject({ level: 'low' });
   });
 });

@@ -6,15 +6,18 @@ export type TabPoolOptions<Tab> = {
   readonly first: Tab;
   /** The most tabs to have open at once. */
   readonly size: number;
-  readonly memory: Pick<MemoryMonitor, 'getLevel'>;
+  readonly memory: Pick<MemoryMonitor, 'getStatus' | 'refreshStatus'>;
   /** Replaces a tab after it draws this many frames; `0` never does. */
   readonly recycleAfter: number;
   readonly open: () => Promise<Tab>;
   /** Takes what the render needs from a tab and closes it. */
   readonly close: (tab: Tab) => Promise<void>;
-  /** Called the first time tabs are closed to free memory. */
+  /** Called the first time that memory keeps the pool from having all of its tabs open. */
   readonly onLowMemory: () => void;
 };
+
+/** Memory to have for a tab until more is measured. In scenes at 1080p and 4K they took from 130 to 640 MB. */
+const MIN_TAB_COST = 256 * 1024 ** 2;
 
 /** Frames to draw before opening tabs again after memory ran low. Each time it happens, the wait doubles. */
 const FRAMES_BEFORE_REOPENING = 100;
@@ -31,14 +34,18 @@ export type TabSlot<Tab> = {
  */
 export class TabPool<Tab> {
   readonly slots: readonly TabSlot<Tab>[];
-  /** The slot whose tab has not drawn a frame yet. */
-  private opening: TabSlot<Tab> | null = null;
+  /** The slots whose tab has not drawn a frame yet, whether it is a new one or replaces another. */
+  private readonly starting: Set<TabSlot<Tab>>;
+  private spareWithOneTab = 0;
+  private tabCost = MIN_TAB_COST;
   private drawnFrames = 0;
   private reopenAt = 0;
   private reopenAfter = FRAMES_BEFORE_REOPENING;
+  private hasReportedLowMemory = false;
 
   constructor(private readonly options: TabPoolOptions<Tab>) {
     this.slots = Array.from({ length: options.size }, (_, i) => ({ tab: i === 0 ? options.first : null, frames: 0 }));
+    this.starting = new Set(this.slots.slice(0, 1));
   }
 
   get openTabs(): Tab[] {
@@ -47,10 +54,10 @@ export class TabPool<Tab> {
 
   /** Whether the slot can take a frame now, given the memory left. Closes its tab when it can't. */
   async canWork(slot: TabSlot<Tab>): Promise<boolean> {
-    const level = await this.options.memory.getLevel();
+    const { level, spare } = await this.options.memory.getStatus();
 
     if (slot === this.slots[0]) {
-      if (level === 'critical' && this.openTabs.length === 1 && !this.opening) {
+      if (level === 'critical' && this.openTabs.length === 1 && this.starting.size === 0) {
         throw new Error('The render was stopped because the machine is almost out of memory, even with a single browser. Close other programs, or render at a smaller size with --scale.');
       }
       return true;
@@ -61,6 +68,7 @@ export class TabPool<Tab> {
         this.holdReopening();
         await this.close(slot);
       }
+      this.reportLowMemory();
       return false;
     }
 
@@ -69,10 +77,18 @@ export class TabPool<Tab> {
     }
 
     // One tab at a time, because a tab only takes its share of memory once it draws.
-    if (level !== 'plenty' || this.opening || this.drawnFrames < this.reopenAt) {
+    if (this.starting.size > 0 || this.drawnFrames < this.reopenAt) {
       return false;
     }
-    this.opening = slot;
+    this.updateTabCost(spare);
+    if (spare < this.tabCost) {
+      this.reportLowMemory();
+      return false;
+    }
+    if (this.openTabs.length === 1) {
+      this.spareWithOneTab = spare;
+    }
+    this.starting.add(slot);
     return true;
   }
 
@@ -80,14 +96,17 @@ export class TabPool<Tab> {
   async use<Result>(slot: TabSlot<Tab>, draw: (tab: Tab) => Promise<Result>): Promise<Result> {
     const { recycleAfter, open } = this.options;
     if (recycleAfter > 0 && slot.frames >= recycleAfter) {
+      this.starting.add(slot);
       await this.close(slot);
     }
     slot.tab ??= await open();
     const result = await draw(slot.tab);
     slot.frames++;
     this.drawnFrames++;
-    if (this.opening === slot) {
-      this.opening = null;
+    if (this.starting.has(slot)) {
+      const { spare } = await this.options.memory.refreshStatus();
+      this.updateTabCost(spare);
+      this.starting.delete(slot);
     }
     return result;
   }
@@ -106,13 +125,28 @@ export class TabPool<Tab> {
     }
   }
 
+  /**
+   * Averages what the tabs after the first one took. What other programs took meanwhile counts too, because a cost that is
+   * too high only makes the render slower. With only one tab open, the last average holds, so that heavy tabs don't open again.
+   */
+  private updateTabCost(spare: number): void {
+    const extraTabs = this.openTabs.length - 1;
+    if (extraTabs > 0) {
+      this.tabCost = Math.max((this.spareWithOneTab - spare) / extraTabs, MIN_TAB_COST);
+    }
+  }
+
+  private reportLowMemory(): void {
+    if (!this.hasReportedLowMemory) {
+      this.hasReportedLowMemory = true;
+      this.options.onLowMemory();
+    }
+  }
+
   /** The memory that comes back may be just what the closed tabs were using, and opening them would take it again. */
   private holdReopening(): void {
     if (this.drawnFrames < this.reopenAt) {
       return;
-    }
-    if (this.reopenAt === 0) {
-      this.options.onLowMemory();
     }
     this.reopenAt = this.drawnFrames + this.reopenAfter;
     this.reopenAfter *= 2;

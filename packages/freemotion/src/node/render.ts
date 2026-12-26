@@ -307,7 +307,7 @@ async function renderVideo(session: Session, job: RenderJob, format: VideoFormat
       throwPageError(tab);
       await tab.close().catch(() => undefined);
     },
-    onLowMemory: () => options.log.info('The machine is low on memory: rendering with fewer browsers.'),
+    onLowMemory: () => options.log.info(`The machine is low on memory for ${tabs.slots.length} browsers: rendering with fewer.`),
   });
 
   const tempDir = await mkdtemp(join(tmpdir(), `freemotion-${job.id}-`));

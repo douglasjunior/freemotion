@@ -30,8 +30,8 @@ function toRgb24(buffer: Buffer): Buffer {
   return res.stdout;
 }
 
-let memoryLevel: MemoryLevel = 'plenty';
-const memory = { getLevel: () => Promise.resolve(memoryLevel) };
+let memoryLevel: MemoryLevel = 'enough';
+const memory = { getStatus: () => Promise.resolve({ level: memoryLevel, spare: 0 }) };
 
 const JPEG_FRAME = Buffer.from([0xFF, 0xD8, 0x00, 0xFF, 0xD9]);
 
@@ -161,7 +161,7 @@ describe('the decoders FrameService keeps', () => {
 
   beforeEach(() => {
     processes.length = 0;
-    memoryLevel = 'plenty';
+    memoryLevel = 'enough';
     vi.spyOn(ffmpegModule, 'assertFfmpeg').mockResolvedValue();
     vi.spyOn(probeModule, 'probeMedia').mockResolvedValue({
       width: 64, height: 64, fps: 30, duration: 10, start: 0, codec: 'h264', pixFmt: 'yuv420p', hasAlpha: false, hasAudio: false,
@@ -169,7 +169,7 @@ describe('the decoders FrameService keeps', () => {
   });
 
   afterEach(() => {
-    memoryLevel = 'plenty';
+    memoryLevel = 'enough';
     vi.restoreAllMocks();
   });
 
