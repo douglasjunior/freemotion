@@ -1,4 +1,4 @@
-import { FfmpegExitError, runFfmpeg, SOFTWARE_ENCODERS, videoEncodingArgs, type Codec, type HardwareEncoder, type PixelFormat, type VideoEncodingOptions } from './ffmpeg.js';
+import { FfmpegExitError, runFfmpeg, SOFTWARE_ENCODERS, videoEncodingArgs, type Codec, type HardwareEncoder, type PixelFormat, type ContainerEncoding } from './ffmpeg.js';
 
 
 export const HARDWARE_ACCELERATION_MODES = ['disable', 'if-possible', 'required'] as const;
@@ -37,10 +37,11 @@ const inputFormats: Partial<Record<Codec, Partial<Record<PixelFormat, EncoderInp
   prores: { yuv422p10le: { pixelFormat: 'p210le' }, yuva444p10le: { pixelFormat: 'ayuv64le' } },
 };
 
+type EncoderUnavailable = { readonly reason: string };
+
 type EncoderChoice = { readonly encoder?: HardwareEncoder; readonly message?: string };
 
-type EncoderRequest = Omit<VideoEncodingOptions, 'encoder' | 'pixelFormat'> & {
-  readonly pixelFormat: PixelFormat;
+type EncoderRequest = ContainerEncoding & {
   readonly mode: HardwareAcceleration;
   readonly ffmpeg: string;
   readonly width: number;
@@ -50,51 +51,69 @@ type EncoderRequest = Omit<VideoEncodingOptions, 'encoder' | 'pixelFormat'> & {
   readonly probe?: typeof runFfmpeg;
 };
 
-/** Encodes one frame to check that ffmpeg can start the encoder with the available GPU, driver and render settings. */
-export async function chooseEncoder({
-  mode, ffmpeg, width, height, fps, platform = process.platform, probe = runFfmpeg, ...encoding
-}: EncoderRequest): Promise<EncoderChoice> {
-  if (mode === 'disable') {
-    return {};
-  }
-
-  const { codec, pixelFormat, crf, imageFormat } = encoding;
-  const decline = (reason: string): EncoderChoice => {
-    const explanation = /[.!?]$/.test(reason) ? reason : `${reason}.`;
-    if (mode === 'required') {
-      throw new Error(`--hardware-acceleration required, but ${explanation} Use "if-possible" to fall back to software, or "disable".`);
-    }
-    return { message: `Hardware acceleration unavailable: ${explanation} Encoding with ${SOFTWARE_ENCODERS[codec]} (software).` };
-  };
-
+/** Looks up an encoder compatible with the platform and the requested settings. */
+function findEncoder(
+  { codec, pixelFormat, crf }: ContainerEncoding,
+  platform: NodeJS.Platform,
+): { encoder: HardwareEncoder } | EncoderUnavailable {
   const backend = backends[platform];
   if (!backend) {
-    return decline(`no hardware encoder is supported on ${platform}`);
+    return { reason: `no hardware encoder is supported on ${platform}.` };
   }
   const candidate = backend.encoders[codec];
   if (!candidate) {
-    return decline(`${codec} has no supported hardware encoder on ${platform}`);
+    return { reason: `${codec} has no supported hardware encoder on ${platform}.` };
   }
-  const { name } = candidate;
   const input = inputFormats[codec]?.[pixelFormat];
   if (!input) {
-    return decline(`${name} does not support --pixel-format ${pixelFormat}`);
+    return { reason: `${candidate.name} does not support --pixel-format ${pixelFormat}.` };
   }
   if (crf !== undefined) {
-    return decline('--crf is only available in software (use --video-bitrate for hardware encoding)');
+    return { reason: '--crf is only available in software (use --video-bitrate for hardware encoding).' };
   }
+  return { encoder: { ...candidate, ...input, qualityArgs: backend.qualityArgs } };
+}
 
-  const encoder: HardwareEncoder = { ...candidate, ...input, qualityArgs: backend.qualityArgs };
+/** Encodes one frame because a listed encoder can still fail with the available GPU, driver or render size. */
+async function probeEncoder(request: EncoderRequest, encoder: HardwareEncoder): Promise<EncoderUnavailable | undefined> {
+  const { ffmpeg, width, height, fps, imageFormat, probe = runFfmpeg } = request;
   const sourceFormat = imageFormat === 'jpeg' ? 'yuvj420p' : 'rgba';
   try {
     await probe(ffmpeg, [
       '-f', 'lavfi', '-i', `color=c=black:s=${width}x${height}:r=${fps},format=${sourceFormat}`,
-      ...videoEncodingArgs({ ...encoding, encoder }),
+      ...videoEncodingArgs(request, encoder),
       '-frames:v', '1', '-f', 'null', '-',
-    ], `probing ${name}`);
+    ], `probing ${encoder.name}`);
   } catch (error) {
     const details = error instanceof FfmpegExitError ? error.diagnostic : error instanceof Error ? error.message : String(error);
-    return decline(`${name} could not encode a ${width}×${height} frame: ${details}`);
+    const diagnostic = /[.!?]$/.test(details) ? details : `${details}.`;
+    return { reason: `${encoder.name} could not encode a ${width}×${height} frame: ${diagnostic}` };
   }
-  return { encoder, message: `Encoding with ${name} (hardware accelerated).` };
+  return undefined;
+}
+
+/** Selects a working hardware encoder or applies the requested fallback policy. */
+export async function chooseEncoder(request: EncoderRequest): Promise<EncoderChoice> {
+  const { mode, codec, platform = process.platform } = request;
+  if (mode === 'disable') {
+    return {};
+  }
+
+  function unavailable(reason: string): EncoderChoice {
+    if (mode === 'required') {
+      throw new Error(`--hardware-acceleration required, but ${reason} Use "if-possible" to fall back to software, or "disable".`);
+    }
+    return { message: `Hardware acceleration unavailable: ${reason} Encoding with ${SOFTWARE_ENCODERS[codec]} (software).` };
+  }
+
+  const candidate = findEncoder(request, platform);
+  if ('reason' in candidate) {
+    return unavailable(candidate.reason);
+  }
+  const { encoder } = candidate;
+  const failure = await probeEncoder(request, encoder);
+  if (failure !== undefined) {
+    return unavailable(failure.reason);
+  }
+  return { encoder, message: `Encoding with ${encoder.name} (hardware accelerated).` };
 }

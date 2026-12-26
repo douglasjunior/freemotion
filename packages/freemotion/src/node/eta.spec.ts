@@ -19,8 +19,9 @@ describe('createRateTracker', () => {
   it('uses the last 30 seconds to follow changes in speed', () => {
     const rate = createRateTracker();
     rate(0, 0, 1000);
-    expect(rate(30_000, 30, 1000)).toBe('1.0 fps · ETA 16m 10s');
-    expect(rate(60_000, 330, 1000)).toBe('10 fps · ETA 1m 7s');
+    rate(10_000, 10, 1000);
+    expect(rate(30_000, 300, 1000)).toBe('10 fps · ETA 1m 10s');
+    expect(rate(40_000, 310, 1000)).toBe('10 fps · ETA 1m 9s');
   });
 
   it('shows seconds per frame below 1 fps', () => {

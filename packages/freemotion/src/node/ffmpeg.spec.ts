@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { hasFfmpeg } from '../../test/ffmpeg.js';
 
-import { assertFfmpeg, DECODING_THREADS, ENCODING_THREADS, ffmpegArgs, formatFromPath, resolveFfmpeg, runFfmpeg } from './ffmpeg.js';
+import { assertFfmpeg, DECODING_THREADS, ENCODING_THREADS, ffmpegArgs, formatFromPath, resolveEncoding, resolveFfmpeg, runFfmpeg } from './ffmpeg.js';
 
 
 describe('formatFromPath', () => {
@@ -19,11 +19,23 @@ describe('formatFromPath', () => {
   });
 });
 
+describe('resolveEncoding', () => {
+  it('keeps GIF capture settings without a video codec or pixel format', () => {
+    expect(resolveEncoding('gif', { imageFormat: 'jpeg' })).toEqual({ format: 'gif', imageFormat: 'jpeg', alpha: false });
+  });
+
+  it('uses PNG capture when the resolved pixel format carries alpha', () => {
+    expect(resolveEncoding('mov', { proresProfile: '4444', imageFormat: 'jpeg' })).toMatchObject({
+      codec: 'prores', pixelFormat: 'yuva444p10le', alpha: true, imageFormat: 'png',
+    });
+  });
+});
+
 describe('ffmpegArgs', () => {
   const after = (args: string[], flag: string) => args[args.indexOf(flag) + 1];
 
   it('reads PNG frames from stdin at the composition frame rate', () => {
-    const args = ffmpegArgs({ format: 'mp4', fps: 24, output: 'o.mp4' });
+    const args = ffmpegArgs(resolveEncoding('mp4', {}), 24, 'o.mp4');
     expect(args.slice(0, 14)).toEqual([
       '-hide_banner', '-loglevel', 'error', '-y',
       '-f', 'image2pipe', '-framerate', '24', '-c:v', 'png', '-threads', DECODING_THREADS, '-i', '-',
@@ -32,7 +44,7 @@ describe('ffmpegArgs', () => {
   });
 
   it('encodes H.264 tagged as BT.709', () => {
-    const args = ffmpegArgs({ format: 'mp4', fps: 30, output: 'o.mp4' });
+    const args = ffmpegArgs(resolveEncoding('mp4', {}), 30, 'o.mp4');
     expect(after(args.slice(12), '-c:v')).toBe('libx264');
     expect(after(args, '-crf')).toBe('18');
     expect(after(args, '-vf')).toContain('out_color_matrix=bt709');
@@ -41,7 +53,7 @@ describe('ffmpegArgs', () => {
   });
 
   it('encodes VP9 for webm', () => {
-    const args = ffmpegArgs({ format: 'webm', fps: 30, crf: 28, output: 'o.webm' });
+    const args = ffmpegArgs(resolveEncoding('webm', { crf: 28 }), 30, 'o.webm');
     expect(after(args.slice(12), '-c:v')).toBe('libvpx-vp9');
     expect(after(args, '-crf')).toBe('28');
   });
@@ -51,19 +63,19 @@ describe('ffmpegArgs', () => {
     { format: 'mp4', codec: 'h265' },
     { format: 'webm', codec: 'vp9' },
   ] as const)('uses the target bitrate in place of constant quality for $codec', ({ format, codec }) => {
-    const args = ffmpegArgs({ format, codec, fps: 24, videoBitrate: 1_500_000, output: 'out' });
+    const args = ffmpegArgs(resolveEncoding(format, { codec, videoBitrate: 1_500_000 }), 24, 'out');
     expect(args).not.toContain('-crf');
     expect(after(args, '-b:v')).toBe('1500000');
     expect(args.filter(arg => arg === '-b:v')).toHaveLength(1);
   });
 
   it('stores the frames of a gif as they come', () => {
-    const args = ffmpegArgs({ format: 'gif', fps: 15, output: 'frames.nut' });
+    const args = ffmpegArgs(resolveEncoding('gif', {}), 15, 'frames.nut');
     expect(args.slice(-3)).toEqual(['-c:v', 'copy', 'frames.nut']);
   });
 
   it('matches snapshot: h264 yuv420p', () => {
-    expect(ffmpegArgs({ format: 'mp4', fps: 30, codec: 'h264', pixelFormat: 'yuv420p', output: 'o.mp4' })).toEqual([
+    expect(ffmpegArgs(resolveEncoding('mp4', { codec: 'h264', pixelFormat: 'yuv420p' }), 30, 'o.mp4')).toEqual([
       '-hide_banner',
       '-loglevel',
       'error',
@@ -95,7 +107,7 @@ describe('ffmpegArgs', () => {
   });
 
   it('matches snapshot: h265 with hvc1', () => {
-    expect(ffmpegArgs({ format: 'mp4', fps: 30, codec: 'h265', output: 'o.mp4' })).toEqual([
+    expect(ffmpegArgs(resolveEncoding('mp4', { codec: 'h265' }), 30, 'o.mp4')).toEqual([
       '-hide_banner',
       '-loglevel',
       'error',
@@ -129,7 +141,7 @@ describe('ffmpegArgs', () => {
   });
 
   it('matches snapshot: vp9 yuva420p', () => {
-    expect(ffmpegArgs({ format: 'webm', fps: 30, codec: 'vp9', pixelFormat: 'yuva420p', output: 'o.webm' })).toEqual([
+    expect(ffmpegArgs(resolveEncoding('webm', { codec: 'vp9', pixelFormat: 'yuva420p' }), 30, 'o.webm')).toEqual([
       '-hide_banner',
       '-loglevel',
       'error',
@@ -163,7 +175,7 @@ describe('ffmpegArgs', () => {
   });
 
   it('matches snapshot: prores 4444', () => {
-    expect(ffmpegArgs({ format: 'mov', fps: 24, codec: 'prores', proresProfile: '4444', output: 'o.mov' })).toEqual([
+    expect(ffmpegArgs(resolveEncoding('mov', { codec: 'prores', proresProfile: '4444' }), 24, 'o.mov')).toEqual([
       '-hide_banner',
       '-loglevel',
       'error',
@@ -191,7 +203,7 @@ describe('ffmpegArgs', () => {
   });
 
   it('matches snapshot: mjpeg input converted from BT.601 to BT.709', () => {
-    expect(ffmpegArgs({ format: 'mp4', fps: 30, imageFormat: 'jpeg', output: 'o.mp4' })).toEqual([
+    expect(ffmpegArgs(resolveEncoding('mp4', { imageFormat: 'jpeg' }), 30, 'o.mp4')).toEqual([
       '-hide_banner',
       '-loglevel',
       'error',

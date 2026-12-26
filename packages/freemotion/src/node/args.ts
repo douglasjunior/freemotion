@@ -167,12 +167,17 @@ function parseVideoBitrate(value: string | undefined): number | undefined {
     return undefined;
   }
   const match = /^(\d+(?:\.\d*)?|\.\d+)([kKmM]?)$/.exec(value);
-  const suffix = match?.[2]?.toLowerCase();
-  const multiplier = suffix === 'm' ? 1_000_000 : suffix === 'k' ? 1000 : 1;
-  const bits = Number(match?.[1]) * multiplier;
+  const invalidBitrate = () => new Error(`--video-bitrate must be at least 1k (1000 bits per second), with an optional k, K, M or m suffix (got "${value}").`);
+  if (!match) {
+    throw invalidBitrate();
+  }
+  const [, number, suffix] = match;
+  const unit = suffix?.toLowerCase();
+  const multiplier = unit === 'm' ? 1_000_000 : unit === 'k' ? 1000 : 1;
+  const bits = Number(number) * multiplier;
   const rounded = Math.round(bits);
   if (!Number.isSafeInteger(rounded) || bits < 1000) {
-    throw new Error(`--video-bitrate must be at least 1k (1000 bits per second), with an optional k, K, M or m suffix (got "${value}").`);
+    throw invalidBitrate();
   }
   return rounded;
 }
@@ -322,7 +327,7 @@ export function parseCommand(argv: readonly string[], { cwd, env }: { readonly c
       if (!values.all && positionals.length === 0) {
         throw new Error('Which composition? Pass its id (freemotion render MyVideo) or --all.');
       }
-      if (values.format && !(OUTPUT_FORMATS as readonly string[]).includes(values.format)) {
+      if (values.format !== undefined && !(OUTPUT_FORMATS as readonly string[]).includes(values.format)) {
         throw new Error(`--format must be one of ${OUTPUT_FORMATS.join(', ')} (got "${values.format}").`);
       }
       if (values.gl !== undefined && !isGlBackend(values.gl)) {
@@ -332,7 +337,7 @@ export function parseCommand(argv: readonly string[], { cwd, env }: { readonly c
         throw new Error('Use --frame for a still image or --frames for a video range, not both.');
       }
 
-      if (values['image-format'] && !(IMAGE_FORMATS as readonly string[]).includes(values['image-format'])) {
+      if (values['image-format'] !== undefined && !(IMAGE_FORMATS as readonly string[]).includes(values['image-format'])) {
         throw new Error(`--image-format must be one of ${IMAGE_FORMATS.join(', ')} (got "${values['image-format']}").`);
       }
 
@@ -345,7 +350,7 @@ export function parseCommand(argv: readonly string[], { cwd, env }: { readonly c
         jpegQuality = number;
       }
 
-      if (values.codec && !(CODECS as readonly string[]).includes(values.codec)) {
+      if (values.codec !== undefined && !(CODECS as readonly string[]).includes(values.codec)) {
         throw new Error(`--codec must be one of ${CODECS.join(', ')} (got "${values.codec}").`);
       }
 
@@ -354,7 +359,7 @@ export function parseCommand(argv: readonly string[], { cwd, env }: { readonly c
         ?? outputExtFormat
         ?? (values.frame !== undefined ? 'png' : 'mp4');
 
-      if (values.codec) {
+      if (values.codec !== undefined) {
         if (targetFormat !== 'mp4' && targetFormat !== 'webm' && targetFormat !== 'mov') {
           throw new Error(`Format "${targetFormat}" does not support --codec.`);
         }
@@ -369,7 +374,7 @@ export function parseCommand(argv: readonly string[], { cwd, env }: { readonly c
           ? DEFAULT_CODEC[targetFormat as ContainerFormat]
           : undefined);
 
-      if (values['prores-profile']) {
+      if (values['prores-profile'] !== undefined) {
         if (!(PRORES_PROFILES as readonly string[]).includes(values['prores-profile'])) {
           throw new Error(`--prores-profile must be one of ${PRORES_PROFILES.join(', ')} (got "${values['prores-profile']}").`);
         }
@@ -422,11 +427,11 @@ export function parseCommand(argv: readonly string[], { cwd, env }: { readonly c
         }
       }
 
-      if (values['audio-codec'] && !(AUDIO_CODECS as readonly string[]).includes(values['audio-codec'])) {
+      if (values['audio-codec'] !== undefined && !(AUDIO_CODECS as readonly string[]).includes(values['audio-codec'])) {
         throw new Error(`--audio-codec must be one of ${AUDIO_CODECS.join(', ')} (got "${values['audio-codec']}").`);
       }
 
-      if (values['audio-codec']) {
+      if (values['audio-codec'] !== undefined) {
         if (targetFormat !== 'mp4' && targetFormat !== 'webm' && targetFormat !== 'mov') {
           throw new Error(`Format "${targetFormat}" does not support --audio-codec.`);
         }

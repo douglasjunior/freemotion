@@ -2,7 +2,16 @@ import { ENCODING_THREADS, FfmpegExitError, ffmpegArgs, type Codec, type PixelFo
 import { chooseEncoder } from './hardware.js';
 
 
+function argument(args: readonly string[], flag: string): string | undefined {
+  const index = args.lastIndexOf(flag);
+  return index === -1 ? undefined : args[index + 1];
+}
+
 const request = {
+  format: 'mp4',
+  imageFormat: 'png',
+  proresProfile: 'hq',
+  alpha: false,
   codec: 'h264',
   pixelFormat: 'yuv420p',
   mode: 'required',
@@ -32,20 +41,33 @@ describe('chooseEncoder', () => {
     { platform: 'win32', codec: 'h265', pixelFormat: 'yuv420p10le', name: 'hevc_nvenc', input: 'p010le', args: ['-profile:v', 'main10'] },
   ])('uses $name on $platform with $input', async ({ platform, codec, pixelFormat, name, input, args }) => {
     const probe = vi.fn<typeof import('./ffmpeg.js').runFfmpeg>().mockResolvedValue(undefined);
-    const options = { ...request, platform, codec, pixelFormat, proresProfile: pixelFormat === 'yuva444p10le' ? '4444' as const : 'hq' as const };
+    const alpha = pixelFormat === 'yuva444p10le';
+    const options = {
+      ...request,
+      platform,
+      format: codec === 'prores' ? 'mov' : 'mp4',
+      codec,
+      pixelFormat,
+      proresProfile: alpha ? '4444' : 'hq',
+      alpha,
+    } satisfies Parameters<typeof chooseEncoder>[0];
     const { encoder, message } = await chooseEncoder({ ...options, probe });
     expect(encoder).toMatchObject({ name, pixelFormat: input });
     expect(message).toBe(`Encoding with ${name} (hardware accelerated).`);
 
-    const probeArgs = probe.mock.calls[0]![1];
+    const probeArgs = probe.mock.calls[0]?.[1] ?? [];
     expect(probeArgs.slice(0, 4)).toEqual(['-f', 'lavfi', '-i', 'color=c=black:s=1920x1080:r=24,format=rgba']);
     expect(probeArgs.slice(-5)).toEqual(['-frames:v', '1', '-f', 'null', '-']);
-    const renderArgs = ffmpegArgs({ ...options, encoder, format: codec === 'prores' ? 'mov' : 'mp4', output: 'out' });
-    const filter = renderArgs.indexOf('-vf');
-    expect(renderArgs.slice(filter, filter + probeArgs.length - 9)).toEqual(probeArgs.slice(4, -5));
-    expect(renderArgs[filter + 1]).toContain(`format=${input},`);
+    expect(argument(probeArgs, '-c:v')).toBe(name);
+    expect(argument(probeArgs, '-pix_fmt')).toBe(`+${input}`);
+    expect(argument(probeArgs, '-vf')).toContain(`format=${input},`);
+    expect(argument(probeArgs, '-threads')).toBe(ENCODING_THREADS);
     expect(probeArgs.join(' ')).toContain(args.join(' '));
-    expect(probeArgs[probeArgs.indexOf('-threads') + 1]).toBe(ENCODING_THREADS);
+
+    const renderArgs = ffmpegArgs(options, options.fps, 'out', encoder);
+    for (const flag of ['-vf', '-c:v', '-threads', '-pix_fmt', '-profile:v', '-q:v', '-rc', '-cq', '-b:v', '-tag:v']) {
+      expect(argument(renderArgs, flag), flag).toBe(argument(probeArgs, flag));
+    }
   });
 
   it('probes at the requested bitrate instead of the encoder quality default', async () => {
@@ -82,8 +104,11 @@ describe('chooseEncoder', () => {
     expect(probe).toHaveBeenCalledTimes(2);
   });
 
-  it('says only what ffmpeg gave as the cause when the encoder does not start', async () => {
-    const stderr = '[h264_videotoolbox @ 0x1] -q:v qscale not available for encoder. Use -b:v bitrate instead.\nError while opening encoder';
+  it.each([
+    { lineEnding: 'LF', newline: '\n' },
+    { lineEnding: 'CRLF', newline: '\r\n' },
+  ])('reports the first ffmpeg diagnostic with $lineEnding line endings', async ({ newline }) => {
+    const stderr = `[h264_videotoolbox @ 0x1] -q:v qscale not available for encoder. Use -b:v bitrate instead.${newline}Error while opening encoder`;
     const probe = vi.fn().mockRejectedValue(new FfmpegExitError('probing h264_videotoolbox', 1, stderr));
     const { message } = await chooseEncoder({ ...request, mode: 'if-possible', probe });
     expect(message).toBe('Hardware acceleration unavailable: h264_videotoolbox could not encode a 1920×1080 frame: -q:v qscale not available for encoder. Use -b:v bitrate instead. Encoding with libx264 (software).');

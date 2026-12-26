@@ -15,18 +15,16 @@ import { bundleCachePlugin, createStagingDir, isBundleCacheValid, publishBundle,
 import { startEncoder } from './encoder.js';
 import {
   assertFfmpeg,
-  DEFAULT_CODEC,
-  defaultPixelFormat,
   DEFAULT_AUDIO_CODEC,
   ffmpegArgs,
   formatFromPath,
   isVideoFormat,
+  resolveEncoding,
   resolveFfmpeg,
   runFfmpeg,
   type AudioCodec,
   type Codec,
   type ContainerFormat,
-  type HardwareEncoder,
   type ImageFormat,
   type OutputFormat,
   type PixelFormat,
@@ -266,46 +264,34 @@ function planFrames(meta: CompositionMeta, options: RenderOptions): { frames: nu
   return { frames: Array.from({ length: Math.floor((to - from) / step) + 1 }, (_, i) => from + i * step), fps: meta.fps / step };
 }
 
+function checkVideoSize(id: string, format: VideoFormat, width: number, height: number): void {
+  if (format !== 'gif' && (width % 2 !== 0 || height % 2 !== 0)) {
+    throw new Error(`"${id}" renders at ${width}×${height}; ${format.toUpperCase()} needs an even width and height.`);
+  }
+}
+
 async function renderVideo(session: Session, job: RenderJob, format: VideoFormat): Promise<RenderResult> {
   const { options, reporter } = session;
   const startedAt = Date.now();
-
-  const codec = options.codec ?? (format === 'gif' ? undefined : DEFAULT_CODEC[format]);
-  const { proresProfile, crf, videoBitrate } = options;
-  const pixelFormat = options.pixelFormat ?? (codec && defaultPixelFormat(codec, proresProfile));
-
-  const hasAlpha = pixelFormat === 'yuva420p' || pixelFormat === 'yuva444p10le';
-  let imageFormat = options.imageFormat ?? 'png';
-  if (hasAlpha && options.imageFormat === 'jpeg') {
+  const encoding = resolveEncoding(format, options);
+  if (encoding.alpha && options.imageFormat === 'jpeg') {
     options.log.info('Warning: alpha output requires PNG capture; ignoring --image-format jpeg.');
-    imageFormat = 'png';
   }
-  const jpegQuality = options.jpegQuality ?? 92;
-
-  const tabOptions = { alpha: hasAlpha, imageFormat, jpegQuality };
+  const tabOptions = { alpha: encoding.alpha, imageFormat: encoding.imageFormat, jpegQuality: options.jpegQuality ?? 92 };
   const first = await openTab(session, job.id, tabOptions);
   const { meta } = first;
-
   const { frames, fps } = planFrames(meta, options);
-  const [width, height] = [meta.width * options.scale, meta.height * options.scale];
-  const encoding = { codec, pixelFormat, proresProfile, imageFormat, crf, videoBitrate };
-  let hardwareEncoder: HardwareEncoder | undefined;
-  try {
-    if (format !== 'gif' && (width % 2 !== 0 || height % 2 !== 0)) {
-      throw new Error(`"${meta.id}" renders at ${width}×${height}; ${format.toUpperCase()} needs an even width and height.`);
-    }
-    if (format !== 'gif' && codec && pixelFormat) {
-      const { encoder, message } = await chooseEncoder({
-        ...encoding, codec, pixelFormat, mode: options.hardwareAcceleration ?? 'disable', ffmpeg: session.ffmpeg, width, height, fps,
-      });
-      hardwareEncoder = encoder;
-      if (message) {
-        options.log.info(message);
-      }
-    }
-  } catch (error) {
-    await first.close().catch(() => undefined);
-    throw error;
+  const width = meta.width * options.scale;
+  const height = meta.height * options.scale;
+  checkVideoSize(meta.id, format, width, height);
+
+  const choice = encoding.format === 'gif'
+    ? undefined
+    : await chooseEncoder({
+      ...encoding, mode: options.hardwareAcceleration ?? 'disable', ffmpeg: session.ffmpeg, width, height, fps,
+    });
+  if (choice?.message) {
+    options.log.info(choice.message);
   }
 
   const collector = new AudioCollector();
@@ -327,7 +313,7 @@ async function renderVideo(session: Session, job: RenderJob, format: VideoFormat
   const tempDir = await mkdtemp(join(tmpdir(), `freemotion-${job.id}-`));
   try {
     const video = join(tempDir, format === 'gif' ? 'frames.nut' : `video.${format}`);
-    const encoder = startEncoder(session.ffmpeg, ffmpegArgs({ ...encoding, format, fps, encoder: hardwareEncoder, output: video }));
+    const encoder = startEncoder(session.ffmpeg, ffmpegArgs(encoding, fps, video, choice?.encoder));
     let written = 0;
     let rendered = 0;
 

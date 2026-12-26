@@ -115,34 +115,48 @@ export type HardwareEncoder = {
   readonly qualityArgs: readonly string[];
 };
 
-export type VideoEncodingOptions = {
-  readonly codec: Codec;
+type EncodingRate = {
+  readonly crf?: number;
+  readonly videoBitrate?: number;
+};
+
+type EncodingOptions = EncodingRate & {
+  readonly codec?: Codec;
   readonly pixelFormat?: PixelFormat;
   readonly proresProfile?: ProResProfile;
   readonly imageFormat?: ImageFormat;
-  readonly crf?: number;
-  readonly videoBitrate?: number;
-  readonly encoder?: HardwareEncoder;
 };
 
-export type FfmpegArgsOptions = Omit<VideoEncodingOptions, 'codec'> & {
-  readonly codec?: Codec;
-  readonly format: VideoFormat;
-  readonly fps: number;
-  readonly output: string;
+export type ContainerEncoding = EncodingRate & {
+  readonly format: ContainerFormat;
+  readonly codec: Codec;
+  readonly pixelFormat: PixelFormat;
+  readonly proresProfile: ProResProfile;
+  readonly imageFormat: ImageFormat;
+  readonly alpha: boolean;
 };
 
-export function defaultPixelFormat(codec: Codec, profile: ProResProfile = 'hq'): PixelFormat {
-  if (codec !== 'prores') {
-    return 'yuv420p';
+export type VideoEncoding = ContainerEncoding | {
+  readonly format: 'gif';
+  readonly imageFormat: ImageFormat;
+  readonly alpha: false;
+};
+
+export function resolveEncoding(format: VideoFormat, options: EncodingOptions): VideoEncoding {
+  const { imageFormat = 'png' } = options;
+  if (format === 'gif') {
+    return { format, imageFormat, alpha: false };
   }
-  return profile === '4444' || profile === '4444-xq' ? 'yuva444p10le' : 'yuv422p10le';
+
+  const { proresProfile = 'hq', crf, videoBitrate } = options;
+  const codec = options.codec ?? DEFAULT_CODEC[format];
+  const alphaProfile = proresProfile === '4444' || proresProfile === '4444-xq';
+  const pixelFormat = options.pixelFormat ?? (codec === 'prores' ? (alphaProfile ? 'yuva444p10le' : 'yuv422p10le') : 'yuv420p');
+  const alpha = pixelFormat === 'yuva420p' || pixelFormat === 'yuva444p10le';
+  return { format, codec, pixelFormat, proresProfile, crf, videoBitrate, alpha, imageFormat: alpha ? 'png' : imageFormat };
 }
 
-function rateArgs({ codec, crf, videoBitrate, encoder }: VideoEncodingOptions): readonly string[] {
-  if (codec === 'prores') {
-    return [];
-  }
+function rateArgs(codec: Exclude<Codec, 'prores'>, { crf, videoBitrate }: EncodingRate, encoder?: HardwareEncoder): readonly string[] {
   if (videoBitrate !== undefined) {
     return ['-b:v', String(videoBitrate)];
   }
@@ -154,9 +168,8 @@ function rateArgs({ codec, crf, videoBitrate, encoder }: VideoEncodingOptions): 
 }
 
 /** The filter and encoder settings shared by the render and the hardware probe. */
-export function videoEncodingArgs(options: VideoEncodingOptions): string[] {
-  const { codec, encoder, imageFormat, proresProfile = 'hq' } = options;
-  const pixelFormat = options.pixelFormat ?? defaultPixelFormat(codec, proresProfile);
+export function videoEncodingArgs(encoding: ContainerEncoding, encoder?: HardwareEncoder): string[] {
+  const { codec, pixelFormat, imageFormat, proresProfile } = encoding;
   const encoderPixelFormat = encoder?.pixelFormat ?? pixelFormat;
   const scale = imageFormat === 'jpeg'
     ? 'scale=in_range=pc:in_color_matrix=bt601:out_color_matrix=bt709:out_range=tv'
@@ -164,51 +177,50 @@ export function videoEncodingArgs(options: VideoEncodingOptions): string[] {
   const vf = `${scale},format=${encoderPixelFormat},setsar=1,setparams=range=tv:color_primaries=bt709:color_trc=iec61966-2-1:colorspace=bt709`;
 
   const args = ['-vf', vf, '-c:v', encoder?.name ?? SOFTWARE_ENCODERS[codec]];
-  if (codec === 'h265' && !encoder) {
-    args.push('-x265-params', `pools=${ENCODING_THREADS}`);
-  } else {
+  if (encoder || codec !== 'h265') {
     args.push('-threads', ENCODING_THREADS);
   }
-
   if (encoder) {
     // A build that lacks the required input format must fail the probe rather than substitute one.
     args.push('-pix_fmt', `+${encoderPixelFormat}`);
-    if (encoder.profile) {
-      args.push('-profile:v', encoder.profile);
+  }
+  const profile = codec === 'prores' ? PRORES_PROFILE_NUMBERS[proresProfile] : encoder?.profile;
+  if (profile) {
+    args.push('-profile:v', profile);
+  }
+
+  switch (codec) {
+    case 'h264':
+      return [...args, ...rateArgs(codec, encoding, encoder)];
+    case 'h265':
+      if (!encoder) {
+        args.push('-x265-params', `pools=${ENCODING_THREADS}`);
+      }
+      return [...args, '-tag:v', 'hvc1', ...rateArgs(codec, encoding, encoder)];
+    case 'vp9': {
+      const alphaArgs = pixelFormat === 'yuva420p' ? ['-auto-alt-ref', '0'] : [];
+      return [...args, ...rateArgs(codec, encoding, encoder), '-row-mt', '1', ...alphaArgs];
     }
+    case 'prores':
+      return args;
   }
-  if (codec === 'h265') {
-    args.push('-tag:v', 'hvc1');
-  }
-  args.push(...rateArgs(options));
-  if (codec === 'prores') {
-    args.push('-profile:v', PRORES_PROFILE_NUMBERS[proresProfile]);
-  } else if (codec === 'vp9') {
-    args.push('-row-mt', '1');
-    if (pixelFormat === 'yuva420p') {
-      args.push('-auto-alt-ref', '0');
-    }
-  }
-  return args;
 }
 
 /** ffmpeg arguments that read frames from stdin. For a GIF they are stored as they come, for encodeGif. */
-export function ffmpegArgs({ format, fps, codec, imageFormat = 'png', output, ...options }: FfmpegArgsOptions): string[] {
-  const inputCodec = imageFormat === 'jpeg' ? 'mjpeg' : 'png';
+export function ffmpegArgs(encoding: VideoEncoding, fps: number, output: string, encoder?: HardwareEncoder): string[] {
+  const inputCodec = encoding.imageFormat === 'jpeg' ? 'mjpeg' : 'png';
   const input = [
     '-hide_banner', '-loglevel', 'error', '-y',
     '-f', 'image2pipe', '-framerate', String(fps), '-c:v', inputCodec, '-threads', DECODING_THREADS, '-i', '-',
   ];
 
-  if (format === 'gif') {
+  if (encoding.format === 'gif') {
     return [...input, '-c:v', 'copy', output];
   }
 
-  const resolvedCodec = codec ?? DEFAULT_CODEC[format];
-  const container = resolvedCodec === 'h264' || resolvedCodec === 'h265'
-    ? ['-video_track_timescale', '90000', '-movflags', '+faststart']
-    : [];
-  return [...input, ...videoEncodingArgs({ ...options, codec: resolvedCodec, imageFormat }), ...container, output];
+  const { codec } = encoding;
+  const container = codec === 'h264' || codec === 'h265' ? ['-video_track_timescale', '90000', '-movflags', '+faststart'] : [];
+  return [...input, ...videoEncodingArgs(encoding, encoder), ...container, output];
 }
 
 /**
@@ -269,7 +281,7 @@ export class FfmpegExitError extends Error {
   constructor(task: string, code: number | null, stderr: string) {
     const output = stderr.trim();
     super(`freemotion: ffmpeg failed ${task} (code ${code}): ${output}`);
-    const firstLine = output.split('\n', 1)[0]?.replace(/^\[[^\]]+ @ [^\]]+\]\s*/, '');
+    const firstLine = output.split(/\r?\n/, 1)[0]?.replace(/^\[[^\]]+ @ [^\]]+\]\s*/, '');
     this.diagnostic = firstLine || `ffmpeg exited with code ${code}`;
   }
 }
