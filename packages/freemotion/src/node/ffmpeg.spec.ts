@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { hasFfmpeg } from '../../test/ffmpeg.js';
 
-import { assertFfmpeg, DECODING_THREADS, ENCODING_THREADS, ffmpegArgs, formatFromPath, resolveEncoding, resolveFfmpeg, runFfmpeg } from './ffmpeg.js';
+import { assertFfmpeg, DECODING_THREADS, ENCODING_THREADS, ffmpegArgs, formatFromPath, hasEncoder, resolveEncoding, resolveFfmpeg, runFfmpeg } from './ffmpeg.js';
 
 
 describe('formatFromPath', () => {
@@ -16,6 +16,13 @@ describe('formatFromPath', () => {
     expect(formatFromPath('a.mov')).toBe('mov');
     expect(formatFromPath('a.avi')).toBeNull();
     expect(formatFromPath('a')).toBeNull();
+  });
+});
+
+describe.runIf(hasFfmpeg)('hasEncoder', () => {
+  it('finds only the whole name of an encoder', async () => {
+    expect(await hasEncoder('ffmpeg', 'libx264')).toBe(true);
+    expect(await hasEncoder('ffmpeg', 'libx26')).toBe(false);
   });
 });
 
@@ -127,7 +134,7 @@ describe('ffmpegArgs', () => {
       '-c:v',
       'libx265',
       '-x265-params',
-      `pools=${ENCODING_THREADS}`,
+      `pools=${ENCODING_THREADS}:log-level=error`,
       '-tag:v',
       'hvc1',
       '-crf',

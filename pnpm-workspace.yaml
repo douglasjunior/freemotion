@@ -1,9 +1,13 @@
 packages:
   - packages/*
+  # Has ffmpeg-static on its own, so that the other fixtures use the ffmpeg of the system.
+  - packages/freemotion/test/fixtures/ffmpeg-static
 
-onlyBuiltDependencies:
-  - esbuild
-  - ffmpeg-static
+allowBuilds:
+  ffmpeg-static: true
 
 # freemotion's e2e fixture uses @free-motion/three, which in turn depends on freemotion.
 ignoreWorkspaceCycles: true
+
+# Otherwise pnpm sets NODE_PATH, and every project in the tests finds ffmpeg-static.
+extendNodePath: false

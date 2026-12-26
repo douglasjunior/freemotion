@@ -324,7 +324,7 @@ npx freemotion render --all                      # every composition, to out/
 Use `--hardware-acceleration if-possible` to try the hardware encoder and log the reason for any software fallback. Use `required` to fail if the encoder cannot start at the requested frame size and settings. When the settings allow hardware encoding, freemotion tests the encoder with one frame. Hardware acceleration speeds up encoding only. Drawing frames in Chromium usually takes most of the time.
 
 - **macOS** uses Apple VideoToolbox for H.264 (`yuv420p`), H.265 (`yuv420p` or `yuv420p10le`) and ProRes (`yuv422p10le` or `yuva444p10le` for 4444 profiles). VideoToolbox is verified on Apple silicon. Use `--video-bitrate` for H.264 or H.265 on Intel Macs.
-- **Linux and Windows** use NVIDIA NVENC for H.264 (`yuv420p`) and H.265 (`yuv420p` or `yuv420p10le`). NVENC support is unverified on an NVIDIA GPU.
+- **Linux and Windows** use NVIDIA NVENC for H.264 (`yuv420p`) and H.265 (`yuv420p` or `yuv420p10le`). It is verified on Windows and on Linux under WSL. On Linux, the `ffmpeg-static` of new projects is built without NVENC: install ffmpeg on the system and pass `--ffmpeg ffmpeg`.
 
 With hardware encoding, H.264 and H.265 default to VideoToolbox quality 70 or NVENC CQ 19. Quality and file size vary by encoder and content. Pass `--video-bitrate 8M` to set a target bitrate for H.264, H.265 or VP9 in place of CRF. ProRes uses its selected profile to determine quality. Explicit `--crf` uses software with `if-possible` and fails with `required`. GIF, PNG and SVG cannot use `required`.
 
