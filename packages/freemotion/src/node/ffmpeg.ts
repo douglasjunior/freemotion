@@ -112,6 +112,8 @@ export type HardwareEncoder = {
   readonly name: string;
   readonly pixelFormat: PixelFormat | 'p010le' | 'p210le' | 'ayuv64le';
   readonly profile?: string;
+  /** Bitstream filter that writes the sRGB transfer function into the video, for encoders that leave it out in some ffmpeg versions. */
+  readonly transferFilter?: string;
   readonly qualityArgs: readonly string[];
 };
 
@@ -183,6 +185,9 @@ export function videoEncodingArgs(encoding: ContainerEncoding, encoder?: Hardwar
   if (encoder) {
     // A build that lacks the required input format must fail the probe rather than substitute one.
     args.push('-pix_fmt', `+${encoderPixelFormat}`);
+    if (encoder.transferFilter) {
+      args.push('-bsf:v', encoder.transferFilter);
+    }
   }
   const profile = codec === 'prores' ? PRORES_PROFILE_NUMBERS[proresProfile] : encoder?.profile;
   if (profile) {
@@ -194,7 +199,7 @@ export function videoEncodingArgs(encoding: ContainerEncoding, encoder?: Hardwar
       return [...args, ...rateArgs(codec, encoding, encoder)];
     case 'h265':
       if (!encoder) {
-        args.push('-x265-params', `pools=${ENCODING_THREADS}`);
+        args.push('-x265-params', `pools=${ENCODING_THREADS}:log-level=error`);
       }
       return [...args, '-tag:v', 'hvc1', ...rateArgs(codec, encoding, encoder)];
     case 'vp9': {
@@ -275,14 +280,24 @@ export async function assertFfmpeg(binary: string): Promise<void> {
   }
 }
 
+/** Whether the ffmpeg build includes an encoder. It may still not work on this machine. */
+export async function hasEncoder(binary: string, name: string): Promise<boolean> {
+  const { stdout } = await promisify(execFile)(binary, ['-hide_banner', '-encoders']);
+  return stdout.split(/\r?\n/).some(line => line.trim().split(/\s+/)[1] === name);
+}
+
+/** VideoToolbox reports this with ffmpeg 6. It has no effect on the video, because `transferFilter` writes the transfer function. */
+export const HARMLESS_ERROR = /Transfer function iec61966-2-1 is not supported\.$/;
+
 export class FfmpegExitError extends Error {
+  /** The first error that ffmpeg reported. */
   readonly diagnostic: string;
 
   constructor(task: string, code: number | null, stderr: string) {
     const output = stderr.trim();
     super(`freemotion: ffmpeg failed ${task} (code ${code}): ${output}`);
-    const firstLine = output.split(/\r?\n/, 1)[0]?.replace(/^\[[^\]]+ @ [^\]]+\]\s*/, '');
-    this.diagnostic = firstLine || `ffmpeg exited with code ${code}`;
+    const firstError = output.split(/\r?\n/).find(line => !HARMLESS_ERROR.test(line))?.replace(/^\[[^\]]+ @ [^\]]+\]\s*/, '');
+    this.diagnostic = firstError || `ffmpeg exited with code ${code}`;
   }
 }
 

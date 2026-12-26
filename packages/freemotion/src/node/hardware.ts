@@ -1,4 +1,4 @@
-import { FfmpegExitError, runFfmpeg, SOFTWARE_ENCODERS, videoEncodingArgs, type Codec, type HardwareEncoder, type PixelFormat, type ContainerEncoding } from './ffmpeg.js';
+import { FfmpegExitError, hasEncoder, runFfmpeg, SOFTWARE_ENCODERS, videoEncodingArgs, type Codec, type HardwareEncoder, type PixelFormat, type ContainerEncoding } from './ffmpeg.js';
 
 
 export const HARDWARE_ACCELERATION_MODES = ['disable', 'if-possible', 'required'] as const;
@@ -9,21 +9,22 @@ export function isHardwareAcceleration(value: string): value is HardwareAccelera
 }
 
 type Backend = {
-  readonly encoders: Partial<Record<Codec, Pick<HardwareEncoder, 'name' | 'profile'>>>;
+  readonly encoders: Partial<Record<Codec, Pick<HardwareEncoder, 'name' | 'profile' | 'transferFilter'>>>;
   readonly qualityArgs: readonly string[];
 };
 
+// With ffmpeg 6, the one of `ffmpeg-static`, VideoToolbox leaves out the transfer function. The filters call sRGB 13.
 const videoToolbox: Backend = {
   encoders: {
-    h264: { name: 'h264_videotoolbox', profile: 'high' },
-    h265: { name: 'hevc_videotoolbox' },
-    prores: { name: 'prores_videotoolbox' },
+    h264: { name: 'h264_videotoolbox', profile: 'high', transferFilter: 'h264_metadata=transfer_characteristics=13' },
+    h265: { name: 'hevc_videotoolbox', transferFilter: 'hevc_metadata=transfer_characteristics=13' },
+    prores: { name: 'prores_videotoolbox', transferFilter: 'prores_metadata=color_trc=13' },
   },
   qualityArgs: ['-q:v', '70'],
 };
 
 const nvenc: Backend = {
-  encoders: { h264: { name: 'h264_nvenc' }, h265: { name: 'hevc_nvenc' } },
+  encoders: { h264: { name: 'h264_nvenc', profile: 'high' }, h265: { name: 'hevc_nvenc' } },
   qualityArgs: ['-rc', 'vbr', '-cq', '19', '-b:v', '0'],
 };
 
@@ -49,6 +50,7 @@ type EncoderRequest = ContainerEncoding & {
   readonly fps: number;
   readonly platform?: NodeJS.Platform;
   readonly probe?: typeof runFfmpeg;
+  readonly isIncluded?: typeof hasEncoder;
 };
 
 /** Looks up an encoder compatible with the platform and the requested settings. */
@@ -74,11 +76,14 @@ function findEncoder(
   return { encoder: { ...candidate, ...input, qualityArgs: backend.qualityArgs } };
 }
 
-/** Encodes one frame because a listed encoder can still fail with the available GPU, driver or render size. */
+/** Encodes one frame because an encoder that ffmpeg includes can still fail with the available GPU, driver or render size. */
 async function probeEncoder(request: EncoderRequest, encoder: HardwareEncoder): Promise<EncoderUnavailable | undefined> {
-  const { ffmpeg, width, height, fps, imageFormat, probe = runFfmpeg } = request;
+  const { ffmpeg, width, height, fps, imageFormat, probe = runFfmpeg, isIncluded = hasEncoder } = request;
   const sourceFormat = imageFormat === 'jpeg' ? 'yuvj420p' : 'rgba';
   try {
+    if (!await isIncluded(ffmpeg, encoder.name)) {
+      return { reason: `this ffmpeg was built without ${encoder.name} (${ffmpeg}). Choose another ffmpeg with --ffmpeg.` };
+    }
     await probe(ffmpeg, [
       '-f', 'lavfi', '-i', `color=c=black:s=${width}x${height}:r=${fps},format=${sourceFormat}`,
       ...videoEncodingArgs(request, encoder),

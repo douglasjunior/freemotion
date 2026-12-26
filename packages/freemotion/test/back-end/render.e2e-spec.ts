@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
 
-import { centerPixel, ensureSkillClips, expectColor, FIXTURE, hasEncoder, pixelAt, probe, REPO, rightmostDarkPixel, run } from '../helpers.js';
+import { centerPixel, ensureSkillClips, expectColor, FIXTURE, hasEncoder, pixelAt, probe, REPO, rightmostDarkPixel, run, TEMPLATE_FFMPEG, transferOfFirstFrame } from '../helpers.js';
 
 
 const OUT = join(FIXTURE, 'out');
@@ -12,6 +12,11 @@ const FONT_DEST = join(FIXTURE, 'public/inter.woff2');
 const RED = [255, 0, 0];
 const BLUE = [0, 0, 255];
 const GREEN = [0, 255, 0];
+/** The `colr` atom with BT.709 primaries (1), sRGB transfer function (13) and BT.709 matrix (1), each in two bytes. */
+const SRGB_ATOM: Record<string, string> = {
+  '.mp4': 'colrnclx\0\x01\0\x0d\0\x01',
+  '.mov': 'colrnclc\0\x01\0\x0d\0\x01',
+};
 
 describe('freemotion render', () => {
   beforeAll(() => {
@@ -46,12 +51,29 @@ describe('freemotion render', () => {
     expect(settings).toMatch(/\bbitrate=512\b/);
   });
 
-  it('renders a valid video when hardware acceleration is optional', async () => {
-    const output = join(OUT, 'optional-hardware.mp4');
-    const { code, stdout, stderr } = await run(['render', 'Colors', '--hardware-acceleration', 'if-possible', '-o', output], FIXTURE);
-    expect(code, stderr).toBe(0);
-    expect(stdout).toMatch(/Encoding with (?:libx264 \(software\)|h264_(?:videotoolbox|nvenc) \(hardware accelerated\))\./);
-    expect(probe(output)).toMatchObject({ codec_name: 'h264', pix_fmt: 'yuv420p', nb_read_frames: '10' });
+  // The ffmpeg of the projects that `freemotion init` creates is older than the one on most systems.
+  describe.each([
+    { version: 'the system', ffmpeg: 'ffmpeg' },
+    { version: 'the template', ffmpeg: TEMPLATE_FFMPEG },
+  ])('with optional hardware acceleration and the ffmpeg of $version', ({ ffmpeg }) => {
+    it.each([
+      { codec: 'h264', output: 'hardware-h264.mp4', args: [], stream: { codec_name: 'h264', pix_fmt: 'yuv420p' } },
+      { codec: 'h265', output: 'hardware-h265.mp4', args: [], stream: { codec_name: 'hevc', pix_fmt: 'yuv420p' } },
+      { codec: 'h265', output: 'hardware-h265-10bit.mp4', args: ['--pixel-format', 'yuv420p10le'], stream: { codec_name: 'hevc', pix_fmt: 'yuv420p10le' } },
+      { codec: 'prores', output: 'hardware-prores.mov', args: [], stream: { codec_name: 'prores', pix_fmt: 'yuv422p10le' } },
+    ])('renders $output marked as sRGB, without ffmpeg warnings', async ({ codec, output, args, stream }) => {
+      const file = join(OUT, output);
+      const { code, stdout, stderr } = await run(
+        ['render', 'Colors', '--codec', codec, ...args, '--hardware-acceleration', 'if-possible', '--ffmpeg', ffmpeg, '-o', file],
+        FIXTURE,
+      );
+      expect(code, stderr).toBe(0);
+      expect(stdout).toMatch(/Encoding with \w+ \((?:software|hardware accelerated)\)\./);
+      expect(stderr).toBe('');
+      expect(probe(file)).toMatchObject({ ...stream, nb_read_frames: '10' });
+      expect(transferOfFirstFrame(file)).toBe('iec61966-2-1');
+      expect(readFileSync(file).includes(SRGB_ATOM[extname(file)]!)).toBe(true);
+    });
   });
 
   it('fails when hardware acceleration is required with CRF and removes temporary files', async () => {

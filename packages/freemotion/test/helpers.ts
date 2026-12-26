@@ -1,5 +1,6 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -7,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 export const REPO = fileURLToPath(new URL('..', import.meta.url));
 export const CLI = fileURLToPath(new URL('../dist/node/cli.js', import.meta.url));
 export const FIXTURE = fileURLToPath(new URL('./fixtures/basic', import.meta.url));
+/** The ffmpeg of the projects that `freemotion init` creates. It has its own name here so that the fixtures use the one of the system. */
+export const TEMPLATE_FFMPEG = createRequire(import.meta.url)('template-ffmpeg') as string;
 export const SKILL_CLIPS_DIR = join(FIXTURE, 'public', 'skill');
 
 function generateClipWithFfmpeg(args: readonly string[], outputPath: string): void {
@@ -129,6 +132,12 @@ type Stream = { width: number; height: number; pix_fmt: string; nb_read_frames?:
 export function probe(file: string): Stream {
   const output = execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-show_streams', '-of', 'json', file], { encoding: 'utf8' });
   return (JSON.parse(output) as { streams: Stream[] }).streams[0]!;
+}
+
+/** The transfer function written in the video itself, which can differ from the one in its container. */
+export function transferOfFirstFrame(file: string): string {
+  const output = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-read_intervals', '%+#1', '-show_entries', 'frame=color_transfer', '-of', 'json', file], { encoding: 'utf8' });
+  return (JSON.parse(output) as { frames: { color_transfer: string }[] }).frames[0]!.color_transfer;
 }
 
 /** RGB of the center pixel of frame `index` of an image or video file. */

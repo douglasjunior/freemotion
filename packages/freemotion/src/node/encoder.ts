@@ -1,5 +1,9 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { createInterface } from 'node:readline';
+import type { Readable } from 'node:stream';
+
+import { HARMLESS_ERROR } from './ffmpeg.js';
 
 
 export type Encoder = {
@@ -11,11 +15,20 @@ export type Encoder = {
   readonly abort: () => Promise<void>;
 };
 
+/** Passes on what ffmpeg reports. Waits for each line to be written, so that none is lost if the process exits right after. */
+async function reportErrors(stderr: Readable): Promise<void> {
+  for await (const line of createInterface({ input: stderr })) {
+    if (!HARMLESS_ERROR.test(line)) {
+      await new Promise(resolve => process.stderr.write(`${line}\n`, resolve));
+    }
+  }
+}
+
 /** Starts an ffmpeg that encodes the images written to its stdin. */
 export function startEncoder(ffmpeg: string, args: readonly string[]): Encoder {
-  const child = spawn(ffmpeg, args, { stdio: ['pipe', 'inherit', 'inherit'] });
+  const child = spawn(ffmpeg, args, { stdio: ['pipe', 'inherit', 'pipe'] });
   const { stdin } = child;
-  const exited = once(child, 'close');
+  const exited = Promise.all([once(child, 'close'), reportErrors(child.stderr)]);
   // The pipe only breaks when ffmpeg ends, and the way it ended is what tells what happened.
   stdin.on('error', () => undefined);
 
